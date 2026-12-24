@@ -1,0 +1,48 @@
+// Робот проходит упражнения через настоящие события указателя.
+// В консоли страницы: await import('/tests/ui-robot.js'); await robot()  или  robot('poles', true, 1): касанием, с поворотом на четверть
+(() => {
+  const { V } = TD, wait = (t) => new Promise((r) => setTimeout(r, t));
+  let ed = null, stage = null;
+  const set0 = TD.Editor.prototype.set; TD.Editor.prototype.set = function (t) { ed = this; return set0.call(this, t); };
+  const st0 = TD.Stage.prototype.start; TD.Stage.prototype.start = function () { stage = this; return st0.call(this); };
+  const or0 = TD.Orbit.prototype.step; TD.Orbit.prototype.step = function (...a) { if (robot.roll && this.flat) this.roll = robot.roll; return or0.apply(this, a); };
+  const calm = TD.calm; const frame = (n = 2) => { for (let i = 0; i < n; i++) stage.draw(0.016); };
+  const ev = (type, x, y) => { const el = ed.el, b = el.getBoundingClientRect(); el.dispatchEvent(new PointerEvent(type, { clientX: b.left + x, clientY: b.top + y, pointerId: 7, pointerType: robot.touch ? 'touch' : 'mouse', button: type === 'pointermove' ? -1 : 0, bubbles: true, cancelable: true })); };
+  const scr = (p) => TD.project(ed.w, p);
+  const seen = (p) => { const s = scr(p), h = ed.hit(s[0], s[1]); return !h || V.dist(p, ed.mv.camPos) < h.t + ed.mv.unit * 0.05; };
+  const face = (d) => { const o = ed.w.orbit; d = V.norm(d); if (o.up === 'z') { o.yaw = Math.atan2(d[0], -d[1]); o.pitch = Math.asin(d[2]); } else { o.yaw = Math.atan2(d[0], d[2]); o.pitch = Math.asin(d[1]); } o.vy = o.vp = 0; frame(2); };
+  // найти ракурс, с которого видно все точки, как это сделал бы человек
+  const aim = (pts, near, ok = () => true) => {
+    if (ed.ex.flat) return ok(); const dirs = [near]; for (let i = 0; i < 160; i++) { const z = 1 - (2 * i + 1) / 160, a = i * 2.39996, r = Math.sqrt(1 - z * z); dirs.push([r * Math.cos(a), r * Math.sin(a), z]); }
+    const lead = V.norm(near), L = [dirs[0], ...dirs.slice(1).sort((a, b) => V.dot(b, lead) - V.dot(a, lead))];
+    for (const d of L) { face(d); if (pts.every(seen) && ok()) return true; } return false;
+  };
+  const click = (p) => { const [x, y] = scr(p); ev('pointermove', x, y); ev('pointerdown', x, y); ev('pointerup', x, y); frame(); };
+  const drag = (a, b) => { const s = scr(a), e = scr(b); ev('pointermove', s[0], s[1]); ev('pointerdown', s[0], s[1]); for (let i = 1; i <= 8; i++) { ev('pointermove', s[0] + ((e[0] - s[0]) * i) / 8, s[1] + ((e[1] - s[1]) * i) / 8); frame(1); } ev('pointerup', e[0], e[1]); frame(); };
+  const T = { cut: 'knife', de: 'dis', dv: 'dis', face: 'draw' };
+  const nrm = (m, p) => m.normal(m.nearF(V.v3(p)));
+
+  async function one(ex) {
+    location.hash = ''; await wait(30); location.hash = ex.id; await wait(60); frame(3); const m = ed.m, log = [];
+    if (ex.type === 'choose') { const k = ex.options.findIndex((o) => o.ok); document.querySelectorAll('.opt button')[k].click(); await wait(30); return document.querySelector('.opt.yes') ? null : 'нет реакции на выбор'; }
+    if (ex.type === 'find') { for (const id of ex.hit(m)) { const f = ex.target === 'f', p = f ? m.center(id) : m.v.get(id).slice(); aim([p], f ? m.normal(id) : m.vnormal(id)); click(p); } const li = document.querySelector('.goals li'); return li.classList.contains('ok') ? null : li.textContent; }
+    for (const op of TD.solution(ex, m.clone())) {
+      let [name, p, q] = op; const tool = T[name] || name, b = document.querySelector(`.tool[data-t="${tool}"]`), sig = JSON.stringify([[...m.f], [...m.v], [...m.marks]]);
+      if (!b) { log.push('нет инструмента ' + tool); continue; } b.click(); frame(1); let ok = true;
+      const E = () => { const e = m.nearE(V.v3(p)); return e; };
+      if (name === 'relax') { /* уже нажали */ }
+      else if (name === 'cut') { const P = p.map((x) => V.v3(x)), n = P.reduce((a, x) => V.add(a, nrm(m, x)), [0, 0, 0]); ok = aim(P, V.len(n) > 0.1 ? n : nrm(m, P[0])); P.forEach((x, i) => { click(x); if (!ed.chain.length && i && i < P.length - 1) click(x); }); }
+      else if (name === 'face') { const P = p.map((x) => V.v3(x)), c = V.mul(P.reduce(V.add), 1 / P.length); ok = aim(P, m.up ? m.up(c) : c); for (const x of P) { const v = m.nearV(x, 0.05); click(v != null ? m.v.get(v) : x); } }
+      else if (name === 'merge' || name === 'move') { const a = m.v.get(m.nearV(V.v3(p))).slice(), z = name === 'merge' ? m.v.get(m.nearV(V.v3(q))).slice() : V.v3(q); ok = aim([a, z], m.vnormal(m.nearV(V.v3(p)))); drag(a, z); }
+      else if (name === 'dv') { const v = m.nearV(V.v3(p)), a = m.v.get(v).slice(); ok = aim([a], m.vnormal(v)); click(a); }
+      else if (name === 'del' || name === 'flip' || name === 'inset') { const f = m.nearF(V.v3(p)), c = m.center(f); let d = m.normal(f); ok = aim([c], d, () => { const s = scr(c), h = ed.hit(s[0], s[1]); return h && h.f === f; }); click(c); }
+      else if (name === 'extr') { const e = E(); drag(m.mid(e.k), V.lerp(V.v3(q[0]), V.v3(q[1]), 0.5)); }
+      else { const e = E(), a = m.v.get(e.a), z = m.v.get(e.b), t = name === 'loop' ? e.t : 0.5, c = V.lerp(a, z, t), n = m.edge(e.a, e.b).f.reduce((s, f) => V.add(s, m.normal(f)), [0, 0, 0]); ok = aim([c], V.len(n) > 0.05 ? n : nrm(m, c), () => { const s = scr(c), h = ed.hit(s[0], s[1]), g = ed.edge(s[0], s[1], 24, null, h); return g && g.k === e.k; }); click(c); }
+      if (!ok) log.push(name + ': не видно ' + JSON.stringify(p)); if (sig === JSON.stringify([[...m.f], [...m.v], [...m.marks]])) { log.push(name + ': ничего не изменилось ' + JSON.stringify(p) + ' «' + document.querySelector('#say').textContent + '»'); ed.esc(); }
+    }
+    const bad = [...document.querySelectorAll('.goals li:not(.ok)')].map((l) => l.textContent); if (!bad.length && !ed.off) bad.push('победа не засчитана');
+    return bad.length || log.length ? { bad, log } : null;
+  }
+  window.robot = async (part = '', touch = false, roll = 0) => { robot.touch = touch; robot.roll = roll; TD.calm = () => true; const R = {}; let n = 0; for (const ex of TD.ex) if (ex.id.includes(part)) { n++; let r; try { r = await one(ex); } catch (e) { r = String(e.stack).slice(0, 400); } if (r) R[ex.id] = r; } TD.calm = calm; return (robot.last = { n, bad: R }); };
+  robot.one = one; robot.ed = () => ed;
+})();
