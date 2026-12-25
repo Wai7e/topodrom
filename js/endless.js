@@ -64,7 +64,7 @@
       const card = (html, score) => {
         const w = document.createElement('div'), mine = C.m.clone(); let ref = false; w.className = 'win res'; w.setAttribute('role', 'dialog'); w.setAttribute('aria-label', 'Итог');
         w.innerHTML = `${html}<div class="row"><button class="btn main" type="button" id="more">${solo ? (day ? 'К выбору' : 'Своя серия') : 'Следующая'}</button><button class="btn" type="button" id="etal" aria-pressed="false">Эталон</button>${score ? '<button class="btn" type="button" id="chal">Вызвать друга</button>' : ''}<button class="btn" type="button" id="redo1">Ещё раз</button></div>`;
-        C.host.append(w); C.mv.busy = 1.5; $('.tally').hidden = true; $('#dock').hidden = true; $('#line').hidden = true; $$off();
+        C.host.append(w); C.mv.busy = 1.5; $('.tally').hidden = true; $('#dock').hidden = true; $('#line').hidden = true; $$off(); C.state.done = true;
         $('#more').onclick = () => { if (day) location.hash = 'gen'; else if (solo) location.hash = 'gen-' + d; else ui.route(); };
         // «Ещё раз» открывает ту же модель вне серии
         $('#redo1').onclick = () => { const c = day ? 'gen-day' : 'gen-' + TD.code(d, run.seed0 || run.seed, target).toLowerCase(); if (location.hash.slice(1) === c) ui.route(); else location.hash = c; };
@@ -72,7 +72,7 @@
         if (score) $('#chal').onclick = async () => { const t = share(score); try { await navigator.clipboard.writeText(t); say('Вызов скопирован, отправь его другу'); } catch (e) { say(TD.code(d, run.seed0, score)); } };
         $('#more').focus({ preventScroll: true });
       };
-      const $$off = () => ['#send', '#hint', '#solve', '#skip'].forEach((s) => { const b = $(s); if (b) b.disabled = true; });
+      const $$off = () => ['#send', '#hint', '#solve', '#skip', '#undo', '#redo', '#reset'].forEach((s) => { const b = $(s); if (b) b.disabled = true; });
 
       const hint = () => {
         if (over || C.state.play) return; const a = TD.advise(C.m, g); hints++; run.hints = hints; update(); tip = a; if (!solo) keep(); $('#tips').innerHTML = `<p class="tip">${esc(a.t)}</p>`; TD.sound.play('pt');

@@ -410,19 +410,21 @@
   class Stage {
     constructor(canvas) {
       this.el = canvas; this.r = new T.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
-      this.r.setClearColor(0, 0); this.r.setScissorTest(true); this.r.autoClear = false; this.wins = []; this.last = 0; this.on = false; this.tick = this.tick.bind(this);
+      this.r.setClearColor(0, 0); this.r.setScissorTest(true); this.r.autoClear = false; this.wins = []; this.last = 0; this.on = false; this.raf = 0; this.tick = this.tick.bind(this);
+      canvas.addEventListener('webglcontextrestored', () => { this.r.setClearColor(0, 0); this.r.setScissorTest(true); this.w = 0; this.dirty = true; }); // видеокарта сбросила картинку: рисуем заново
     }
     clear() { for (const w of this.wins) if (w.own !== false) w.mv.free(); this.wins = []; this.dirty = true; }
     add(w) { this.wins.push(w); this.dirty = true; return w; }
-    start() { if (!this.on) { this.on = true; this.last = performance.now(); requestAnimationFrame(this.tick); } }
-    stop() { this.on = false; }
+    // цикл кадров всегда один: стоп и старт при смене страницы идут подряд, и без отмены старый кадр ожил бы рядом с новым
+    start() { if (this.on) return; this.on = true; this.last = performance.now(); cancelAnimationFrame(this.raf); this.raf = requestAnimationFrame(this.tick); }
+    stop() { this.on = false; cancelAnimationFrame(this.raf); }
     size() {
       const b = this.el.getBoundingClientRect(), d = Math.min(2, root.devicePixelRatio || 1);
       if (b.width !== this.w || b.height !== this.h || d !== this.d) { this.w = b.width; this.h = b.height; this.d = d; this.r.setPixelRatio(d); this.r.setSize(b.width, b.height, false); this.dirty = true; }
       this.box = b; return b;
     }
     tick(t) {
-      if (!this.on) return; requestAnimationFrame(this.tick);
+      if (!this.on) return; this.raf = requestAnimationFrame(this.tick);
       if (document.hidden) { this.last = t; return; }
       let dt = Math.min(0.05, (t - this.last) / 1000); this.last = t; const b = this.size(); if (!b.width || !b.height) return;
       if (b.bottom < 0 || b.top > innerHeight) return;

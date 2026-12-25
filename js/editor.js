@@ -154,7 +154,9 @@
 
     // ---------- ввод ----------
     down(e) {
-      TD.sound.unlock(); this.touch = e.pointerType === 'touch'; const p = this.xy(e); this.ptr.set(e.pointerId, p); try { this.el.setPointerCapture(e.pointerId); } catch (x) { /* синтетическое событие */ }
+      TD.sound.unlock(); this.touch = e.pointerType === 'touch'; const p = this.xy(e);
+      if (e.isPrimary && this.ptr.size) { this.stopDrag(); this.ptr.clear(); this.w.orbit.drag = false; } // прошлое отпускание потерялось: без сброса касания считались бы щипком
+      this.ptr.set(e.pointerId, p); try { this.el.setPointerCapture(e.pointerId); } catch (x) { /* синтетическое событие */ }
       e.preventDefault(); if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
       if (this.ptr.size === 2) { this.stopDrag(); const q = [...this.ptr.values()]; this.pinch = Math.hypot(q[0][0] - q[1][0], q[0][1] - q[1][1]); this.mode = 'orbit'; return; }
       this.t0 = p; this.moved = 0; this.last = performance.now();
@@ -173,6 +175,7 @@
     }
     move(e) {
       const p = this.xy(e), was = this.ptr.get(e.pointerId); if (!was) { this.touch = e.pointerType === 'touch'; if (!this.ptr.size) this.hover(p); return; }
+      if (e.isPrimary && e.pointerType === 'mouse' && !e.buttons) return this.up(e, true); // кнопку отпустили вне окна
       const now = performance.now(), dt = (now - this.last) / 1000; this.last = now; this.ptr.set(e.pointerId, p); const dx = p[0] - was[0], dy = p[1] - was[1]; this.moved = Math.max(this.moved || 0, Math.hypot(p[0] - this.t0[0], p[1] - this.t0[1]));
       if (this.ptr.size === 2) { const q = [...this.ptr.values()], d = Math.hypot(q[0][0] - q[1][0], q[0][1] - q[1][1]); if (this.pinch) this.zoom(d / this.pinch, [(q[0][0] + q[1][0]) / 2, (q[0][1] + q[1][1]) / 2]); this.pinch = d; this.w.orbit.turn(dx / 2, dy / 2, dt); return; }
       if (this.mode === 'tap' && this.moved > 12 && (this.empty || !this.ex.flat)) { this.mode = 'orbit'; this.w.orbit.drag = true; }
@@ -279,7 +282,7 @@
       for (const op of ops) {
         if (!(await wait(620))) break;
         const q = op[0] === 'cut' || op[0] === 'face' ? op[1][0] : Array.isArray(op[1]) ? op[1] : this.mv.mid, z = V.v3(q); this.mv.hi = this.mv.blank(); this.mv.hi.dots.push([this.out(z), TD.pal.hot, 0.17]); if (op[0] === 'cut') this.mv.hi.lines.push(...op[1].slice(1).map((b, i) => [this.out(V.v3(op[1][i])), this.out(V.v3(b)), TD.pal.hot, 0.04])); this.mv.busy = 0.8; TD.sound.play('pt');
-        if (!(await wait(380))) break; this.mv.popFrom(z); TD.applyOp(m, op, this.ex); this.mv.hi = this.mv.blank(); this.mv.wave(z); TD.sound.play({ de: 'dis', dv: 'dis' }[op[0]] || op[0]); this.cb.live(true);
+        if (!(await wait(380))) break; this.mv.popFrom(z); try { TD.applyOp(m, op, this.ex); } catch (x) { console.error(x); break; } this.mv.hi = this.mv.blank(); this.mv.wave(z); TD.sound.play({ de: 'dis', dv: 'dis' }[op[0]] || op[0]); this.cb.live(true);
       }
       await wait(500); this.off = false; this.mv.busy = 1;
     }

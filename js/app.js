@@ -189,26 +189,28 @@
       },
     });
     const setTool = (t) => { if (!tools.includes(t)) return; if (TD.tools[t].now) { ed.relax(); return; } ed.set(t); $$('.tool').forEach((b) => { if (b.dataset.t !== 'relax') b.setAttribute('aria-checked', b.dataset.t === t); }); $('#line').textContent = TD.tools[t].tip; };
-    $$('.tool').forEach((b) => (b.onclick = () => { TD.sound.unlock(); if (!ed.off) { if (!TD.tools[b.dataset.t].now) TD.sound.play('press'); setTool(b.dataset.t); } }));
+    $$('.tool').forEach((b) => (b.onclick = () => { TD.sound.unlock(); wake(); if (!ed.off) { if (!TD.tools[b.dataset.t].now) TD.sound.play('press'); setTool(b.dataset.t); } }));
     const lessonAgain = () => { leave(); lesson(ex, sand, mix); };
-    const reset = () => { if (state.over) return mix ? lessonAgain() : route(); ed.off = false; ed.reset(start); ed.set(ed.tool || tools[0]); TD.sound.play('undo'); };
-    const sub = () => { const on = !mv.smooth.to; mv.smooth.to = on ? 1 : 0; mv.busy = 1.5; $('#sub').setAttribute('aria-pressed', on); host.classList.toggle('subd', on); if (!state.over) ed.off = on; TD.sound.play(on ? 'relax' : 'undo'); if (on) say('Так сетка выглядит после сабдива. Нажми ещё раз, чтобы вернуться.'); };
+    const reset = () => { if (state.play) { state.stop = true; return; } if (state.over) return mix ? lessonAgain() : route(); ed.off = false; ed.reset(start); ed.set(ed.tool || tools[0]); TD.sound.play('undo'); };
+    const sub = () => { const on = !mv.smooth.to; mv.smooth.to = on ? 1 : 0; mv.busy = 1.5; $('#sub').setAttribute('aria-pressed', on); host.classList.toggle('subd', on); if (!state.over && !state.done) ed.off = on; TD.sound.play(on ? 'relax' : 'undo'); if (on) say('Так сетка выглядит после сабдива. Нажми ещё раз, чтобы вернуться.'); };
+    // взял инструмент, пока показан сабдив: возвращаем сетку, иначе кажется, что всё зависло
+    const wake = () => { if (mv.smooth.to && !state.over && !state.done && !state.play) sub(); };
     $('#undo').onclick = () => ed.undo(); $('#redo').onclick = () => ed.redo(); $('#reset').onclick = reset; $('#sub').onclick = () => { TD.sound.unlock(); if (!state.play) sub(); };
     if ($('#bend')) $('#bend').oninput = (e) => { mv.bend.to = e.target.value / 100; mv.busy = 1.5; };
     // показать решение от начала до конца. Вернёт false, если человек ушёл со страницы
     const demo = async () => { if (mv.smooth.to) sub(); state.play = true; $('#dock').inert = true; ed.reset(start); $('#line').textContent = 'Смотри, как это решается'; host.scrollIntoView({ block: 'nearest' }); await ed.play(TD.solution(ex, start.clone()), (t) => new Promise((r) => setTimeout(() => r(my === session), t))); if (my !== session) return false; state.play = false; ed.off = true; return true; };
     if (!gen && $('#solve')) $('#solve').onclick = async () => {
-      if (state.over || state.play) return; if (mv.smooth.to) sub(); state.play = true; state.solved = true; $('#solve').disabled = true; $('#dock').inert = true; ed.reset(start); $('#line').textContent = 'Смотри, как это решается';
+      if (state.over || state.play) return; if (mv.smooth.to) sub(); state.play = true; state.stop = false; state.solved = true; $('#solve').disabled = true; $('#dock').inert = true; ed.reset(start); $('#line').textContent = 'Смотри, как это решается';
       host.scrollIntoView({ block: 'nearest' });
-      await ed.play(TD.solution(ex, start.clone()), (t) => new Promise((r) => setTimeout(() => r(my === session), t))); if (my !== session) return;
-      say('Теперь повтори сам'); await new Promise((r) => setTimeout(r, 1500)); if (my !== session) return; state.play = false; $('#dock').inert = false; $('#solve').disabled = false; ed.reset(start); ed.set(tools[0]); setTool(tools[0]);
+      await ed.play(TD.solution(ex, start.clone()), (t) => new Promise((r) => setTimeout(() => r(my === session && !state.stop), state.stop ? 0 : t))); if (my !== session) return;
+      if (!state.stop) { say('Теперь повтори сам'); await new Promise((r) => setTimeout(r, 1500)); if (my !== session) return; } state.play = false; $('#dock').inert = false; $('#solve').disabled = false; ed.reset(start); ed.set(tools[0]); setTool(tools[0]);
     };
     if (sand) $$('#shapes button').forEach((b) => (b.onclick = () => { sandbox.i = +b.dataset.i; route(); }));
     document.onkeydown = (e) => {
       if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName) && e.target.type !== 'range') return; const k = e.key.toLowerCase(), z = e.code;
       if ((e.ctrlKey || e.metaKey) && z === 'KeyZ') { e.preventDefault(); e.shiftKey ? ed.redo() : ed.undo(); return; } if ((e.ctrlKey || e.metaKey) && z === 'KeyY') { e.preventDefault(); ed.redo(); return; }
-      if (e.ctrlKey || e.metaKey || e.altKey) return; if (k === 'escape') return ed.esc(); if (k === '3') return $('#sub').click(); if (ed.off) return;
-      const t = tools.find((q) => z === 'Key' + TD.tools[q].key.toUpperCase()); if (t) { TD.sound.unlock(); setTool(t); }
+      if (e.ctrlKey || e.metaKey || e.altKey) return; if (k === 'escape') return ed.esc(); if (k === '3') return $('#sub').click();
+      const t = tools.find((q) => z === 'Key' + TD.tools[q].key.toUpperCase()); if (t) { TD.sound.unlock(); wake(); if (!ed.off) setTool(t); }
     };
     const back = window.claude && window.claude.hot && window.claude.hot.data; if (back && back.id === ex.id && back.m && !lesson.used) { lesson.used = 1; m.copyFrom(unpack(back.m)); }
     st.size(); st.draw(0.016); setTool(tools[0]); check(true); bar(); if (gen) return gen.mount({ m, mv, host, orbit, state, sub, ed: () => ed, dead: () => my !== session, paint: () => check(true), demo });

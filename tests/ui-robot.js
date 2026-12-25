@@ -73,6 +73,12 @@
     }
     TD.calm = calm; return (robot.last = { n, средний_счёт: Math.round(sum / n), bad: R });
   };
+  // сколько циклов отрисовки живёт после многих переходов. Должен быть один: лишние копятся и вешают страницу
+  robot.loops = async (n = 30) => {
+    for (let i = 0; i < n; i++) { location.hash = TD.ex[i % TD.ex.length].id; await wait(40); }
+    const raf = window.requestAnimationFrame; let asked = 0, frames = 0, on = true; window.requestAnimationFrame = (f) => { if (f === stage.tick) asked++; return raf(f); };
+    const f = () => { frames++; if (on) raf(f); }; raf(f); await wait(1500); on = false; window.requestAnimationFrame = raf; return { переходов: n, кадров: frames, циклов: Math.round(asked / Math.max(1, frames)) };
+  };
   // в скольких точках модели лупкат откликается: разные упражнения, приближения и ракурсы
   robot.cover = async () => {
     TD.calm = () => true; let all = 0, ok = 0; const by = {};
