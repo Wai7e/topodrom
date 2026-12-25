@@ -54,7 +54,7 @@
       <div class="row">${nx ? `<a class="btn main" href="#${nx.id}">${d ? 'Дальше: ' + esc(nx.title) : 'Начать'}${ico('go')}</a>` : '<a class="btn main" href="#sandbox">Всё пройдено. В песочницу</a>'}${d > 3 ? '<a class="btn" href="#mix">Повторить пройденное</a>' : ''}</div>
       ${d ? `<div class="meter" role="img" aria-label="Пройдено ${d} из ${n}">${TD.chapters.map((c) => { const l = TD.ex.filter((e) => e.ch === c.id); return `<i><b style="width:${(100 * l.filter((e) => isDone(e.id)).length) / l.length}%"></b></i>`; }).join('')}</div>` : ''}
       <p class="cap"><i>${ico('info')}</i><span>Пончик собирается из квадов без единого полюса. С шаром так не выйдет. Покрути его.</span></p></div></section>
-      <a class="endless" href="#gen"><span class="pics">${['e', 'm', 'h'].map((d) => endless.pic(d, endless.SHOW[d])).join('')}</span><span><b>Бесконечный режим</b><small>Случайные модели со сломанной топологией: трубы, кружки, собаки. Чини на очки и держи серию.</small></span><i>${ico('go')}</i></a>
+      <a class="endless" href="#gen"><span class="pics">${['m', 'h', 's'].map((d) => endless.pic(d, endless.SHOW[d])).join('')}</span><span><b>Бесконечный режим</b><small>Случайные модели со сломанной топологией: трубы, кружки, проушины, болты. Чини на очки и держи серию.</small></span><i>${ico('go')}</i></a>
       ${TD.chapters.map((c) => { const l = TD.ex.filter((e) => e.ch === c.id), k = l.filter((e) => isDone(e.id)).length; return `<section class="ch" id="ch-${c.id}"><header><h2>${c.title}</h2><hr><div class="pager"><button type="button" class="pg" data-d="-1" aria-label="Листать назад">${ico('prev')}</button><b>${k} из ${l.length}</b><button type="button" class="pg" data-d="1" aria-label="Листать вперёд">${ico('next')}</button></div><p>${c.lead}</p></header><ul class="keys">${l.map((e) => `<li><a class="key ${isDone(e.id) ? 'done' : ''} ${nx === e ? 'next' : ''}" href="#${e.id}">${exThumb(e, isDone(e.id))}<span>${esc(e.title)}</span>${isDone(e.id) ? stars(save.done[e.id].s) : ''}</a></li>`).join('')}</ul></section>`; }).join('')}
       <footer><div><section><h2>Как заниматься</h2><p>Иди по порядку: каждая глава опирается на прошлую. После главы повтори один приём на своей модели, горячие клавиши Blender есть в каждом упражнении.</p></section>
       <section><h2>Перенести прогресс</h2><p>Он хранится в этом браузере. Скопируй код и вставь его на другом устройстве.</p><label class="sr" for="code">Код прогресса</label><input id="code" placeholder="Код прогресса" autocomplete="off"><div class="row"><button class="btn" id="cp" type="button">Скопировать</button><button class="btn" id="ld" type="button">Загрузить</button></div></section></div></footer>`;
@@ -66,7 +66,7 @@
     });
     const code = $('#code');
     $('#cp').onclick = async () => { code.value = btoa(JSON.stringify({ ...Object.fromEntries(Object.entries(save.done).map(([k, v]) => [k, v.s])), '~': save.gen.best })); try { await navigator.clipboard.writeText(code.value); say('Код скопирован'); } catch (e) { code.select(); say('Код в поле, скопируй его вручную'); } };
-    $('#ld').onclick = () => { try { const o = JSON.parse(atob(code.value.trim())); let k = 0, g = 0; for (const e of TD.ex) { const s = Math.min(3, Math.max(0, o[e.id] | 0)); if (s) { save.done[e.id] = { s: Math.max(s, (save.done[e.id] || {}).s || 0) }; k++; } } for (const d of ['e', 'm', 'h']) { const a = (o['~'] || {})[d], b = save.gen.best[d]; if (a && +a.sum > (b ? b.sum : 0)) { save.gen.best[d] = { sum: +a.sum || 0, n: +a.n || 0, one: Math.max(+a.one || 0, b ? b.one : 0) }; g++; } } if (!k && !g) throw 0; keep(); route(); say('Загружено упражнений: ' + k); } catch (e) { say('Не похоже на код прогресса'); } };
+    $('#ld').onclick = () => { try { const o = JSON.parse(atob(code.value.trim())); let k = 0, g = 0; for (const e of TD.ex) { const s = Math.min(3, Math.max(0, o[e.id] | 0)); if (s) { save.done[e.id] = { s: Math.max(s, (save.done[e.id] || {}).s || 0) }; k++; } } for (const d of ['e', 'm', 'h', 's']) { const a = (o['~'] || {})[d], b = save.gen.best[d]; if (a && +a.sum > (b ? b.sum : 0)) { save.gen.best[d] = { sum: +a.sum || 0, n: +a.n || 0, one: Math.max(+a.one || 0, b ? b.one : 0) }; g++; } } if (!k && !g) throw 0; keep(); route(); say('Загружено упражнений: ' + k); } catch (e) { say('Не похоже на код прогресса'); } };
     donut($('#donut'));
   };
 
@@ -89,7 +89,7 @@
     const my = session, ch = TD.chapters.find((c) => c.id === ex.ch), list = TD.ex.filter((e) => e.ch === ex.ch), at = TD.ex.indexOf(ex), edit = ex.type === 'edit', choose = ex.type === 'choose';
     document.body.classList.add('fix');
     const tools = ex.tools.slice(); if (ex.flat && tools.includes('move') && ex.id !== 'abc-move' && !tools.includes('relax')) tools.push('relax');
-    app.innerHTML = `<section class="lesson"><aside class="panel">
+    app.innerHTML = `<section class="lesson${gen ? ' run' : ''}"><aside class="panel">
       <div class="crumb">${gen ? gen.crumb : `<a href="#">Карта</a><span>/</span><span>${sand ? 'Песочница' : mix ? 'Повтор' : ch.title}</span>`}${sand || mix || gen ? '' : `<span class="dotsx">${list.map((e) => `<a href="#${e.id}" class="${isDone(e.id) ? 'd' : ''} ${e === ex ? 'c' : ''}" title="${esc(e.title)}"><span class="sr">${esc(e.title)}</span></a>`).join('')}</span>`}</div>
       <h1>${esc(ex.title)}</h1><p class="task">${ex.task}</p>${gen ? gen.head : ''}
       ${sand ? `<div class="pick" id="shapes">${sand.map((s, i) => `<button class="ico" type="button" data-i="${i}" aria-pressed="${s.ex === ex}">${s.name}</button>`).join('')}</div><div class="stats" id="stats"></div>` : ''}
@@ -135,7 +135,7 @@
     const orbit = new Orbit({ flat: ex.flat, view: ex.view, up: ex.up3, roll: mix ? 1 + Math.floor(Math.random() * 3) : 0 }), win = st.add({ mv, orbit });
     // внизу кадра живёт панель инструментов или карточка победы: модель плавно уступает им место
     const w0 = () => $('.win', host); let pad = 0; const foot = () => { const w = $('.win', host), d = $('#dock'); return w ? w.offsetHeight + 26 : d && d.offsetHeight ? d.offsetHeight + 52 : 30; };
-    win.frame = (b) => { const to = foot(), top = b.width < 560 ? (gen && !state.over && !w0() ? 128 : 44) : 30; pad = pad && !TD.calm() ? pad + (to - pad) * 0.14 : to; if (Math.abs(to - pad) > 0.5) mv.busy = Math.max(mv.busy, 0.2); return { x: 0, y: top, w: b.width - (ex.pip && b.width < 560 && !mv.smooth.to ? 92 : 0), h: Math.max(120, b.height - top - pad) }; };
+    win.frame = (b) => { const to = foot(), top = b.width < 560 ? (gen && !state.over && !w0() ? 128 : 44) : 30; pad = pad && !TD.calm() ? pad + (to - pad) * 0.14 : to; if (Math.abs(to - pad) > 0.5) mv.busy = Math.max(mv.busy, 0.2); return { x: 0, y: top, w: b.width - (ex.pip && !gen && b.width < 560 && !mv.smooth.to ? 92 : 0), h: Math.max(120, b.height - top - pad) }; };
     const line = $('#line'); if (line) line.style.bottom = $('#dock').offsetHeight + 24 + 'px';
     if (ex.pip) {
       const po = new Orbit({ view: ex.view, up: ex.up3 });

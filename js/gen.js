@@ -39,14 +39,14 @@
   };
 
   // ---------- очки ----------
-  const TOL = 0.025, part = { quads: [0.5, 0.2, 0.3], game: [0.35, 0.05, 0.6] };
+  const TOL = 0.025, MELT = 0.017, part = { quads: [0.5, 0.2, 0.3], game: [0.35, 0.05, 0.6] };
   // light: без проверки формы, она самая дорогая
   TD.rate = function (m, g, light) {
     const c = g.memo; if (c && c.t === m.t && c.f === m.f && (light || c.r.form != null)) return c.r;
-    const s = TD.scan(m, g), [a, b, e] = part[g.game ? 'game' : 'quads'], drift = light ? null : TD.drift(m, g), form = light ? null : clamp(1 - (drift - TOL) / (TOL * 5));
+    const s = TD.scan(m, g), [a, b, e] = part[g.game ? 'game' : 'quads'], drift = light ? null : TD.drift(m, g), melt = light || !g.soft || !m.f.size ? 0 : TD.melt(m, g), hold = clamp(1 - (melt - MELT) / (MELT * 4)), form = light ? null : clamp(1 - (drift - TOL) / (TOL * 5));
     const pure = clamp(1 - s.bad / g.bad0), pole = clamp(1 - max(0, s.w - g.w) / g.w0), eco = clamp(1 - max(0, s.tris - g.tris) / (0.35 * g.tris));
-    const clean = !s.bad && (light || form === 1), q = m.f.size ? Math.round(1000 * (form == null ? 1 : form) * (a * pure + b * pole + e * eco)) : 0;
-    const r = { s, q, form, pure, pole, eco, clean, extra: clean && pole === 1 && s.tris < g.tris ? min(100, Math.round((1000 * (g.tris - s.tris)) / g.tris)) : 0 };
+    const clean = !s.bad && (light || (form === 1 && hold === 1)), q = m.f.size ? Math.round(1000 * (form == null ? 1 : form) * (0.7 + 0.3 * hold) * (a * pure + b * pole + e * eco)) : 0;
+    const r = { s, q, form, hold, pure, pole, eco, clean, extra: clean && pole === 1 && s.tris < g.tris ? min(100, Math.round((1000 * (g.tris - s.tris)) / g.tris)) : 0 };
     g.memo = { t: m.t, f: m.f, r }; return r;
   };
   // итог: 1000 за сетку, до 250 за ходы и до 250 за скорость, если ошибок не осталось
@@ -88,6 +88,16 @@
 
   // одинаковы ли сетки с точностью до номеров
   const sig = (m) => [...m.f.values()].map((L) => { const K = L.map((v) => key(m.v.get(v))), i = K.indexOf(K.slice().sort()[0]); return [...K.slice(i), ...K.slice(0, i)].join('|'); }).sort().join('/');
+  // гладкая деталь: вершины эталона после сабдива. По ним видно, держат ли петли поддержки край
+  const soft = (m) => { const S = TD.subdivide(m, 2); return { P: S.P, F: S.F, n: m.v.size }; };
+  TD.melt = function (m, g) {
+    const S = soft(m), at = S.P.map(() => []); S.F.forEach((L, f) => L.forEach((i) => at[i].push(f))); let w = 0;
+    for (const p of g.soft) {
+      let b = 0, e = 1e9; for (let i = 0; i < S.P.length; i++) { const q = S.P[i], d = (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2 + (q[2] - p[2]) ** 2; if (d < e) { e = d; b = i; } }
+      if (e < w * w) continue; w = max(w, TD.distTo(at[b].flatMap((f) => { const [x, y, z, t] = S.F[f].map((i) => S.P[i]); return [[x, y, z], [x, z, t]]; }), p));
+    }
+    return w;
+  };
   const run = (m, ops) => { for (const op of ops) if (!TD.applyOp(m, op, { snapMerge: true })) return false; return true; };
   const cost = (ops) => ops.reduce((n, o) => n + (o[0] === 'cut' ? max(1, o[1].filter((p) => !p.free).length - 1) : 1), 0);
 
@@ -97,6 +107,8 @@
     for (const f0 of m.f.keys()) { if (seen.has(f0)) continue; seen.add(f0); const G = [f0], E = new Set(); for (let i = 0; i < G.length; i++) { const L = m.f.get(G[i]); L.forEach((a, j) => { const e = m.edge(a, L[(j + 1) % L.length]); if (!flat(e)) return; E.add(e.k); for (const g of e.f) if (!seen.has(g)) { seen.add(g); G.push(g); } }); } if (E.size) out.push({ f: G, e: [...E] }); }
     return out;
   };
+  // куски плоской области по 3–7 граней: у hard-surface деталей стирать всю плоскость с отверстиями нельзя
+  const patches = (m, q, R) => { const S = new Set(q.f), E = new Set(q.e), f0 = R.pick(q.f), n = R.i(3, 7), G = [f0], got = new Set(G), e = new Set(); for (let i = 0; i < G.length && G.length < n; i++) { const L = m.f.get(G[i]); L.forEach((a, j) => { const x = m.edge(a, L[(j + 1) % L.length]); if (!E.has(x.k)) return; for (const g of x.f) if (S.has(g) && !got.has(g) && G.length < n) { got.add(g); G.push(g); } }); } for (const k of q.e) if (m.t.E.get(k).f.every((f) => got.has(f))) e.add(k); return e.size > 1 ? [{ f: G, e: [...e] }] : []; };
   // восстановить стёртые рёбра: сначала лупкатами, где они проходят, потом ножом
   const rebuild = (m0, ref) => {
     const m = m0.clone(), ops = [], RV = new Map([...ref.v].map(([v, p]) => [key(p), v])), EP = 1e-3, RE = new Set([...ref.t.E.values()].map((e) => ek(e.a, e.b)));
@@ -154,6 +166,14 @@
         const S = [...x.v.keys()].filter((v) => !m.v.has(v)), k = [...x.t.E.values()].find((q) => S.includes(q.a) && S.includes(q.b)); if (!k) continue; const p = x.mid(k.k); m.copyFrom(x); return [['dl', p, P]];
       }
     },
+    // петля поддержки пропала: край поплывёт после сабдива
+    hold(m, R, busy) {
+      for (const e of R.some([...m.t.E.values()].filter((q) => q.f.length === 2 && TD.dihedral(m, q) < 40), 14)) {
+        const L = m.loop(e.k); if (!L.closed || L.edges.length < 6) continue; const vs = new Set(L.edges.flatMap(TD.ekSplit)); if ([...vs].some((v) => busy.has(v) || m.t.ve.get(v).size !== 4)) continue;
+        const across = [...m.t.ve.get(e.a)].filter((v) => !vs.has(v)); if (across.length !== 2) continue; const [a, b] = across.map((v) => V.dist(m.v.get(v), m.v.get(e.a))); if (min(a, b) > 0.22 || max(a, b) < 0.3) continue;
+        const p = m.v.get(e.a).slice(), near = [...vs].flatMap((v) => [...m.t.ve.get(v)]), c = m.clone(); if (!c.dissolveLoop(e.k) || TD.melt(c, R) - TD.melt(m, R) < MELT * 1.1) continue; m.copyFrom(c); use(busy, near.filter((v) => c.v.has(v))); return [['loop', p]];
+      }
+    },
     // перегородка внутри открытой трубы
     inner(m, R, busy) {
       const B = TD.B.borders(m).filter((L) => L.length === 6 || L.length === 8); if (!B.length) return; const L = R.pick(B), a = L[0], b = [...m.t.ve.get(a)].find((x) => m.edge(a, x).f.length === 2); if (b == null) return; const x = m.clone(), t = min(0.5, 0.3 / V.dist(m.v.get(a), m.v.get(b)) + 0.05); if (!x.loopCut(ek(a, b), a < b ? t : 1 - t)) return;
@@ -165,31 +185,33 @@
   // ---------- сборка задания ----------
   const LV = (TD.levels = {
     e: { name: 'Лёгкий', text: 'Простая моделька и пара ошибок. Хватает двух-четырёх ходов.', par: [2, 5], faces: 70, pool: ['diag', 'diag', 'poke', 'poke', 'tee', 'loop', 'flip', 'hole'], cap: 0.4, loops: [0, 1], game: 0.15 },
-    m: { name: 'Средний', text: 'Модель посложнее: n-гоны, повёрнутые рёбра, дыры и лишние петли вперемешку.', par: [6, 10], faces: 120, pool: ['diag', 'poke', 'poke', 'tee', 'spin', 'spin', 'hole', 'flip', 'crack', 'inset', 'inner', 'loop'], cap: 0.75, loops: [0, 2], game: 0.2 },
+    m: { name: 'Средний', text: 'Модель посложнее: n⁠-⁠гоны, повёрнутые рёбра, дыры и лишние петли вперемешку.', par: [6, 10], faces: 120, pool: ['diag', 'poke', 'poke', 'tee', 'spin', 'spin', 'hole', 'flip', 'crack', 'inset', 'inner', 'loop'], cap: 0.75, loops: [0, 2], game: 0.2 },
+    s: { name: 'Hard-surface', text: 'Проушины, болты, крышки с дужкой. Почини сетку и сохрани петли, которые держат края после сабдива.', par: [6, 13], faces: 240, pool: ['diag', 'poke', 'tee', 'spin', 'hole', 'crack', 'flip', 'loop'], cap: 0.8, loops: [0, 1], game: 0 },
     h: { name: 'Сложный', text: 'Трубы, ручки и стыки после булевых операций. Поток рёбер собираешь заново.', par: [11, 20], faces: 190, pool: ['poke', 'tee', 'spin', 'spin', 'hole', 'crack', 'inset', 'inner', 'flip', 'loop'], cap: 1, loops: [0, 3], game: 0.15 },
   });
   const SAY = {
-    region: 'n-гоны вместо сетки', bool: 'стык после булевой операции', diag: 'треугольники', poke: 'звёзды из треугольников', tee: 'оборванные рёбра', inset: 'лишние вставки', spin: 'повёрнутые рёбра', hole: 'дыры', flip: 'вывернутые грани', crack: 'разошедшиеся вершины', loop: 'лишние петли', inner: 'перегородка внутри трубы',
+    region: 'n⁠-⁠гоны вместо сетки', bool: 'стык после булевой операции', diag: 'треугольники', poke: 'звёзды из треугольников', tee: 'оборванные рёбра', inset: 'лишние вставки', spin: 'повёрнутые рёбра', hole: 'дыры', flip: 'вывернутые грани', crack: 'разошедшиеся вершины', loop: 'лишние петли', inner: 'перегородка внутри трубы', hold: 'край без петли поддержки',
   };
 
   function attempt(d, R) {
     const lv = LV[d], list = TD.models.filter((q) => q.lv.includes(d)), bag = list.flatMap((q) => Array(Math.round((q.w || 1) * 2 * (d === 'h' && q.bool ? 1.5 : 1))).fill(q)), M = R.pick(bag);
     R.d = d; R.k = R.f(0.22, 0.4); R.f1 = R.f(0.4, 0.75); R.f2 = R.f(0.65, 1);
-    const made = M.make(R), ref = fit(made.m); if (sane(ref)) return null; slim(ref); if (sane(ref) || ref.f.size > lv.faces) return null;
+    const made = M.make(R), ref = fit(made.m); if (sane(ref)) return null; if (d === 's') { const S = soft(ref); R.soft = S.P.slice(0, S.n); } else slim(ref); if (sane(ref) || ref.f.size > lv.faces) return null;
     const game = R.yes(lv.game), kinds = new Set(), m = ref.clone(), [lo, hi] = lv.par, goal = R.i(lo, hi - 1); let build = [];
     // 1. стираем рёбра на плоских местах
     if (R.yes(lv.cap)) {
-      const all = R.mix(regions(ref)); let took = 0; const boss = (q) => q.f.some((f) => ref.f.get(f).some((v) => ref.t.ve.get(v).size === 5));
+      const all = R.mix(d === 's' ? regions(ref).flatMap((q) => patches(ref, q, R)) : regions(ref)); let took = 0; const boss = (q) => q.f.some((f) => ref.f.get(f).some((v) => ref.t.ve.get(v).size === 5));
       if (M.bool) all.sort((a, b) => boss(b) - boss(a));
       for (const q of all) {
         if (cost(build) >= goal - 4 && took) break;
-        if (d === 'e' && (took || q.f.length > 3)) continue; if (d === 'm' && took > 1) break; const c = m.clone(); let n = 0; for (const k of R.mix(q.e)) { const [a, b] = TD.ekSplit(k); if (c.edge(a, b) && c.dissolveEdge(a, b)) n++; } if (!n || [...c.f.values()].some((L) => L.length > 18)) continue;
+        if (d === 'e' && (took || q.f.length > 3)) continue; if ((d === 'm' || d === 's') && took > 1) break; const c = m.clone(); let n = 0; for (const k of R.mix(q.e)) { const [a, b] = TD.ekSplit(k); if (c.edge(a, b) && c.dissolveEdge(a, b)) n++; } if (!n || [...c.f.values()].some((L) => L.length > 18)) continue;
         const r = rebuild(c, ref); if (!r || sig(r.m) !== sig(ref) || cost(r.ops) > max(d === 'e' ? 3 : lo - 2, goal - 3)) continue; m.copyFrom(c); build = r.ops; took++; kinds.add(M.bool && boss(q) ? 'bool' : 'region');
       }
     }
     // 2. лишние петли и мелкие поломки
     const sol = [build], busy = new Set(); let par = cost(build);
     const hit = (name) => { const c = m.clone(), b = new Set(busy), ops = Break[name](c, R, b); if (!ops || par + cost(ops) > hi) return false; const back = c.clone(); if (!run(back, ops) || sig(back) !== sig(m)) return false; m.copyFrom(c); b.forEach((v) => busy.add(v)); sol.unshift(ops); par += cost(ops); kinds.add(name); return true; };
+    if (d === 's') for (let i = R.i(1, 2); i > 0; i--) hit('hold');
     for (let i = R.i(...lv.loops) + (game ? 2 : 0); i > 0; i--) hit('loop');
     const rimmed = [...ref.t.E.values()].some((e) => e.f.length === 1), pool = game ? lv.pool.filter((p) => p !== 'diag' && p !== 'poke') : lv.pool.slice(), count = {}; if (rimmed && !game && d !== 'e') pool.push('inner', 'inner', 'inner');
     for (let g = 0; g < 26 && par < goal; g++) { const p = R.pick(pool); if ((count[p] || 0) > (d === 'h' ? 2 : 1) || (p === 'inner' && count[p])) continue; if (hit(p)) count[p] = (count[p] || 0) + 1; }
@@ -197,7 +219,7 @@
     // 3. проверяем всё решение целиком
     const ops = sol.flat(), end = m.clone(); if (!run(end, ops) || sig(end) !== sig(ref)) return null;
     const rim = [...ref.t.E.values()].filter((e) => e.f.length === 1).map((e) => [ref.v.get(e.a), ref.v.get(e.b)]);
-    const g = { ref, start: m, game, par, rim, pts: [...ref.v.values()], T: TD.trisOf(ref), tris: TD.counts(ref).tris, w: poleW(ref), kinds: [...kinds] };
+    const g = { ref, start: m, game, par, rim, pts: [...ref.v.values()], T: TD.trisOf(ref), tris: TD.counts(ref).tris, w: poleW(ref), kinds: [...kinds] }; if (d === 's') g.soft = R.soft;
     g.w0 = 1; g.bad0 = 1; const s = TD.scan(m, g); g.bad0 = max(3, s.bad); g.w0 = max(6, s.w - g.w); g.memo = null; if (TD.rate(m, g).q > 930) return null; g.memo = null;
     return Object.assign(g, { d, id: M.id, name: M.name, view: made.view, sol: ops });
   }
@@ -208,7 +230,7 @@
     return null;
   };
   TD.code = (d, seed, score) => { return (d + VER + '-' + seed + (score ? '-' + score : '')).toUpperCase(); };
-  TD.uncode = (s) => { const q = /([EMH])(\d)-([0-9A-Z]{1,8})(?:-(\d{1,5}))?/i.exec(String(s)); return q ? { d: q[1].toLowerCase(), ver: +q[2], old: +q[2] !== VER, seed: q[3].toLowerCase(), score: +q[4] || 0 } : null; };
+  TD.uncode = (s) => { const q = /([EMHS])(\d)-([0-9A-Z]{1,8})(?:-(\d{1,5}))?/i.exec(String(s)); return q ? { d: q[1].toLowerCase(), ver: +q[2], old: +q[2] !== VER, seed: q[3].toLowerCase(), score: +q[4] || 0 } : null; };
   TD.seed = () => Math.floor(Math.random() * 36 ** 5).toString(36).padStart(5, '0');
   const lst = (a) => (a.length > 1 ? a.slice(0, -1).join(', ') + ' и ' + a[a.length - 1] : a[0]);
 
@@ -217,15 +239,16 @@
     const has = (...k) => k.some((q) => g.kinds.includes(q)), T = (m, l) => TD.rate(m, g, l).s, note = (n, t) => (n ? t + n : '');
     const tools = ['loop', 'knife', 'dis', 'dl', 'merge', 'spin']; if (g.d !== 'e' || has('hole', 'inner')) tools.push('draw', 'del'); if (has('flip')) tools.push('flip');
     const whole = (s) => s.open.length + s.wall.length + s.flip.length, L = [];
-    L.push(g.game ? { text: 'Без n-гонов, треугольники можно', test: (m) => { const s = T(m, 1); return { ok: !s.ngon.length && !s.crook.length, note: note(s.ngon.length + s.crook.length, 'осталось '), f: s.ngon }; } } : { text: 'Все грани из четырёх вершин', test: (m) => { const s = T(m, 1), n = s.tri.length + s.ngon.length; return { ok: !n && !s.crook.length, note: n ? 'осталось ' + n : s.crook.length ? 'кривых ' + s.crook.length : '', f: s.crook }; }, soft: true });
+    L.push(g.game ? { text: 'Без n⁠-⁠гонов, треугольники можно', test: (m) => { const s = T(m, 1); return { ok: !s.ngon.length && !s.crook.length, note: note(s.ngon.length + s.crook.length, 'осталось '), f: s.ngon }; } } : { text: 'Все грани из четырёх вершин', test: (m) => { const s = T(m, 1), n = s.tri.length + s.ngon.length; return { ok: !n && !s.crook.length, note: n ? 'осталось ' + n : s.crook.length ? 'кривых ' + s.crook.length : '', f: s.crook }; }, soft: true });
     if (has('hole', 'crack', 'inner', 'flip')) L.push({ text: 'Сетка целая: ' + lst([has('hole', 'crack') && 'без дыр', has('inner') && 'без перегородок', has('flip') && 'без вывернутых граней'].filter(Boolean)), test: (m) => { const s = T(m, 1), n = whole(s); return { ok: !n, note: s.flip.length ? 'вывернуто ' + s.flip.length : note(s.open.length, 'открытых рёбер ') || note(s.wall.length, 'лишних стыков ') }; } });
     if (!g.game) L.push({ text: 'Полюсов не больше, чем в эталоне', pole: true, test: (m) => { const s = T(m, 1); return { ok: s.w <= g.w, note: s.w > g.w ? 'лишних ' + (s.w - g.w) : '' }; } });
     L.push({ text: 'Не больше ' + g.tris + ' треугольников', test: (m) => { const s = T(m, 1); return { ok: s.tris <= g.tris, note: 'сейчас ' + s.tris }; } });
     L.push({ text: 'Форма не изменилась', sub: true, test: (m) => { const r = TD.rate(m, g); return { ok: r.form === 1, note: r.form < 1 ? 'уехала' : '' }; } });
+    if (g.soft) L.push({ text: 'Края держатся после сабдива', sub: true, test: (m) => { const r = TD.rate(m, g); return { ok: r.hold === 1, note: r.hold < 1 ? 'плывут' : '' }; } });
     return {
-      id: 'gen', type: 'edit', title: g.name, gen: g, goals: L, tools, zones: [], how: [], hints: [], sol: g.sol, view: g.view, snapMerge: true, make: () => g.start.clone(), _par: g.par,
+      id: 'gen', pip: !!g.soft, type: 'edit', title: g.name, gen: g, goals: L, tools, zones: [], how: [], hints: [], sol: g.sol, view: g.view, snapMerge: true, make: () => g.start.clone(), _par: g.par,
       up: (p) => { const f = g.ref.nearF(p); return g.ref.normal(f); },
-      task: `${g.game ? 'Модель для игры: собери её из меньшего числа треугольников, силуэт сохрани.' : 'Собери чистую сетку из квадов, без лишних петель и полюсов.'} Что не так: ${lst(g.kinds.map((k) => SAY[k]))}.`,
+      task: `${g.soft ? 'Почини сетку и сохрани петли поддержки: после сабдива деталь должна выглядеть чётко.' : g.game ? 'Модель для игры: собери её из меньшего числа треугольников, силуэт сохрани.' : 'Собери чистую сетку из квадов, без лишних петель и полюсов.'} Что не так: ${lst(g.kinds.map((k) => SAY[k]))}.`,
       why: '', rule: '', blender: '',
     };
   };
@@ -244,7 +267,7 @@
       const S = new Set(s.tri), e = [...m.t.E.values()].find((q) => q.f.length === 2 && q.f.every((f) => S.has(f))); if (e) return Object.assign(E(e.k), { t: 'Два треугольника рядом складываются в квад: раствори ребро между ними.' });
       return F(s.tri[0], 'Этому треугольнику не хватает вершины. Проведи нож так, чтобы он вырос до квада.');
     }
-    const idle = TD.idleLoops(m)[0]; if (idle) { const a = E(idle[0]); return Object.assign(a, { t: 'Эта петля не держит форму. Убери её.', e: idle }); }
+    const known = new Set([...g.ref.v.values()].map(key)), odd = (L) => L.some((k) => TD.ekSplit(k).some((v) => !known.has(key(m.v.get(v))))), slack = (L) => { const c = m.clone(); if (!c.dissolveLoop(L[0])) return false; if (g.soft) return TD.melt(c, g) <= max(MELT, TD.melt(m, g)); const q = TD.scan(c, g); return q.bad <= s.bad && q.w <= max(s.w, g.w); }, idle = TD.idleLoops(m).find((L) => odd(L) && slack(L)); if (idle) { const a = E(idle[0]); return Object.assign(a, { t: 'Эта петля не держит форму. Убери её.', e: idle }); }
     if (s.ngon.length) {
       const tee = [...m.v.keys()].find((v) => m.t.ve.get(v).size === 3 && !m.isBorder(v) && m.t.vf.get(v).some((f) => m.f.get(f).length > 4) && [...m.t.ve.get(v)].some((n) => m.t.ve.get(n).size === 3 && m.t.vf.get(n).some((f) => m.f.get(f).length > 4) && idle1(m, v, n)));
       if (tee != null) return { t: 'Ребро обрывается с обеих сторон. Раствори его.', p: m.v.get(tee), n: m.vnormal(tee), v: [tee] };
@@ -254,6 +277,11 @@
       const known = new Set(TD.poles(g.ref).map((p) => key(g.ref.v.get(p.v)) + p.n)), odd = TD.poles(m).filter((p) => !known.has(key(m.v.get(p.v)) + p.n)), S = new Map(odd.map((p) => [p.v, p.n])), e = [...m.t.E.values()].find((q) => (S.get(q.a) || 0) > 4 && (S.get(q.b) || 0) > 4);
       if (e) return Object.assign(E(e.k), { t: 'Это ребро повёрнуто поперёк потока: на концах лишние пятёрки. Поверни его.' }); if (odd.length) return { t: 'Лишний полюс. Посмотри, какое ребро рядом идёт поперёк потока.', p: m.v.get(odd[0].v), n: m.vnormal(odd[0].v), v: odd.slice(0, 4).map((p) => p.v) };
     }
+    const r = TD.rate(m, g); if (r.form < 1) {
+      const far = (P, T) => { let b = { d: 0 }; for (const [v, p] of P) { const d = TD.distTo(T, p); if (d > b.d) b = { v, p, d }; } return b; }, a = far(g.ref.v, TD.trisOf(m)), b = far(m.v, g.T);
+      return a.d >= b.d ? { t: 'Форма ушла от исходной: сюда не хватает петли или вершины. Отмени последний ход или верни её.', p: a.p, n: g.ref.vnormal(a.v) } : { t: 'Эта вершина уехала с исходной формы. Отмени последний ход или верни её на место.', p: b.p, n: m.vnormal(b.v), v: [b.v] };
+    }
+    if (g.soft && r.hold < 1) { const have = new Set([...m.v.values()].map(key)), miss = [...g.ref.v].filter(([, p]) => !have.has(key(p)) && m.nearE(p, 0.01))[0]; if (miss) return { t: 'После сабдива этот край поплывёт: рядом нет петли поддержки. Проведи её вплотную к краю.', p: miss[1], n: g.ref.vnormal(miss[0]), e: [m.nearE(miss[1], 0.01).k] }; }
     return { t: s.tris > g.tris ? 'Ошибок нет, но сетка плотнее эталона. Поищи рёбра на плоских местах.' : 'Ошибок не видно. Можно сдавать.', p: null };
   };
   const idle1 = (m, v, n) => { const o = [...m.t.ve.get(v)].filter((x) => x !== n); return m.edge(v, n).f.length === 2 && o.length === 2 && TD.segPoint(m.v.get(v), m.v.get(o[0]), m.v.get(o[1])).d < 0.01; };

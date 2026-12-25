@@ -16,11 +16,11 @@
     const pic = (d, seed) => { const g = make(d, seed); return g ? thumb(g.start, { view: g.view, flip: TD.scan(g.start, g).flip }) : ''; };
 
     // ---------- выбор ----------
-    const SHOW = { e: '00003', m: '0002d', h: '0001b' };
+    const SHOW = { e: '00003', m: '0002d', h: '0001b', s: '0000y' };
     const lobby = () => {
       const day = today(), done = S.day && S.day.key === day ? S.day.score : 0, dg = make(DAY, day);
       app.innerHTML = `<section class="gen"><h1>Бесконечный режим</h1><p class="lead">Каждый раз новая модель со сломанной топологией. Почини её, ужми до эталона и держи серию.</p>
-        <ul class="lvls">${['e', 'm', 'h'].map((d) => { const L = TD.levels[d], b = S.best[d], r = S.run[d], on = r && r.n; return `<li class="lvl">${pic(d, on ? r.seed : SHOW[d])}<h2>${L.name}</h2><p>${L.text}</p><small>${on ? `Серия: ${models(r.n)}, ${num(r.sum)}` : b && b.sum ? `Рекорд серии ${num(b.sum)}, ${models(b.n)}` : 'Рекорда пока нет'}</small><a class="btn main" href="#gen-${d}">${on ? 'Продолжить серию' : 'Играть'}${ico('go')}</a></li>`; }).join('')}</ul>
+        <ul class="lvls">${['e', 'm', 'h', 's'].map((d) => { const L = TD.levels[d], b = S.best[d], r = S.run[d], on = r && r.n; return `<li class="lvl">${pic(d, on ? r.seed : SHOW[d])}<h2>${L.name}</h2><p>${L.text}</p><small>${on ? `Серия: ${models(r.n)}, ${num(r.sum)}` : b && b.sum ? `Рекорд серии ${num(b.sum)}, ${models(b.n)}` : 'Рекорда пока нет'}</small><a class="btn main" href="#gen-${d}">${on ? 'Продолжить серию' : 'Играть'}${ico('go')}</a></li>`; }).join('')}</ul>
         <div class="duo"><section class="lvl wide">${pic(DAY, day)}<div><h2>Модель дня</h2><p>${dg ? esc(dg.name) + '. ' : ''}Сегодня у всех одна и та же, завтра будет другая.</p>${done ? `<small>Твой счёт сегодня ${num(done)}</small>` : ''}<a class="btn" href="#gen-day">${done ? 'Улучшить счёт' : 'Решить'}</a></div></section>
         <section class="lvl wide"><div><h2>Вызов друга</h2><p>Вставь код или всё сообщение целиком. Откроется та же модель и счёт, который надо побить.</p><form id="duel"><label class="sr" for="dcode">Код вызова</label><input id="dcode" placeholder="H1-7K2F9-1240" autocomplete="off" spellcheck="false"><button class="btn" type="submit">Принять</button></form></div></section></div>
         <section class="how"><h2>Как считаются очки</h2><ul><li><b>До 1000</b> за сетку: чистые грани, полюса, плотность. Если форма уехала, очки тают.</li><li><b>До 250</b> за ходы и <b>до 250</b> за скорость, когда ошибок не осталось. Отменённые ходы не считаются.</li><li><b>До 100</b> сверху, если вышло экономнее эталона.</li><li>За ${PASS} очков сетки и больше серия растёт, и каждая следующая модель даёт на 10% больше, до ×2.</li></ul></section></section>`;
@@ -29,7 +29,7 @@
 
     // ---------- игра ----------
     const play = (h) => {
-      const solo = !/^[emh]$/.test(h), day = h === 'day', q = solo && !day ? TD.uncode(h) : null; if (solo && !day && (!q || q.old)) { say(q ? 'Этот код из другой версии генератора' : 'Не похоже на код вызова'); location.hash = 'gen'; return; }
+      const solo = !/^[emhs]$/.test(h), day = h === 'day', q = solo && !day ? TD.uncode(h) : null; if (solo && !day && (!q || q.old)) { say(q ? 'Этот код из другой версии генератора' : 'Не похоже на код вызова'); location.hash = 'gen'; return; }
       const d = day ? DAY : solo ? q.d : h, run = solo ? { sum: 0, n: 0, seed: day ? today() : q.seed, sec: 0, hints: 0 } : S.run[d] || fresh(d), g = make(d, run.seed);
       if (!g) { if (solo) { say('По этому коду модель не собирается'); location.hash = 'gen'; } else { fresh(d); play(h); } return; }
       const target = q ? q.score : 0, ex = TD.genEx(g), k = mult(run.n); let C, tip = null, sec = run.sec, hints = run.hints, over = false, shown = null, armed = null, clock = 0, later = 0;
