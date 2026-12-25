@@ -3,19 +3,21 @@
 <head>
 <meta charset="utf-8">
 <title>Топодром</title>
-<meta name="claude:search" content="Тренажёр топологии для 3D-моделлеров на русском: 62 интерактивных упражнения по квадам, полюсам, n-гонам, редукции петель, сабдиву, ретопологии и game-ready сеткам. Человек режет, сливает и поворачивает рёбра на живой 3D-сетке из мягких плиток, а страница сразу проверяет цели. Розовая страница с шоколадным пончиком. Topology trainer, quad modeling practice, Blender topology puzzles.">
+<meta name="claude:search" content="Тренажёр топологии для 3D-моделлеров на русском: 62 интерактивных упражнения по квадам, полюсам, n-гонам, редукции петель, сабдиву, ретопологии и game-ready сеткам. Человек режет, сливает и поворачивает рёбра на живой 3D-сетке, а страница сразу проверяет цели. Сиреневая страница с пончиком в глазури, светлая и тёмная. Topology trainer, quad modeling practice, Blender topology puzzles.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script>try{const t=JSON.parse(localStorage.getItem('topodrom.v1')).theme;if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Unbounded:wght@500;700;800&display=swap">
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
 <header class="top">
-  <a class="logo" href="#"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="10.5"/><path d="M9 11l2 1.6M20.6 8.4 19 10.6M23.4 19.4l-2.6-.6M11.6 22.4l1.2-2.2"/></svg>Топодром</a>
+  <a class="logo" href="#"><svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#cda5fb"/><stop offset=".55" stop-color="#a04af0"/><stop offset="1" stop-color="#7a35e2"/></linearGradient></defs><circle cx="16" cy="16" r="10.500" stroke="url(#lg)" stroke-width="10"/></svg><span>Топодром</span></a>
   <nav>
     <a href="#rules" data-nav="rules">Шпаргалка</a>
     <a href="#sandbox" data-nav="sandbox">Песочница</a>
-    <button id="sound" type="button" aria-pressed="true" title="Звук"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="on" d="M16 9c1.6 1.6 1.6 4.4 0 6M18.6 6.5c3 3 3 8 0 11"/><path class="off" d="m16.500 9.500 5 5M21.500 9.500l-5 5"/></svg><span class="sr">Звук</span></button>
+    <button class="rnd" id="theme" type="button" aria-pressed="false" title="Тёмная тема"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="on"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.600 5.600 7 7M17 17l1.400 1.400M18.400 5.600 17 7M7 17l-1.400 1.400"/></g><path class="off" d="M19.500 14.500A8 8 0 0 1 9.500 4.500a8 8 0 1 0 10 10z"/></svg><span class="sr">Тёмная тема</span></button>
+    <button class="rnd" id="sound" type="button" aria-pressed="true" title="Звук"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="on" d="M16 9c1.6 1.6 1.6 4.4 0 6M18.6 6.5c3 3 3 8 0 11"/><path class="off" d="m16.500 9.500 5 5M21.500 9.500l-5 5"/></svg><span class="sr">Звук</span></button>
   </nav>
 </header>
 <main id="app"><p class="boot">Замешиваю сетку…</p></main>

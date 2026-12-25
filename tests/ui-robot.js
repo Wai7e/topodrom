@@ -45,4 +45,19 @@
   }
   window.robot = async (part = '', touch = false, roll = 0) => { robot.touch = touch; robot.roll = roll; TD.calm = () => true; const R = {}; let n = 0; for (const ex of TD.ex) if (ex.id.includes(part)) { n++; let r; try { r = await one(ex); } catch (e) { r = String(e.stack).slice(0, 400); } if (r) R[ex.id] = r; } TD.calm = calm; return (robot.last = { n, bad: R }); };
   robot.one = one; robot.ed = () => ed;
+  // в скольких точках модели лупкат откликается: разные упражнения, приближения и ракурсы
+  robot.cover = async () => {
+    TD.calm = () => true; let all = 0, ok = 0; const by = {};
+    for (const ex of TD.ex.filter((e) => e.type === 'edit' && e.tools.includes('loop'))) {
+      location.hash = ''; await wait(30); location.hash = ex.id; await wait(60); ed.set('loop'); const o = ed.w.orbit, m = ed.m, y0 = o.yaw, p0 = o.pitch;
+      for (const z of [0.6, 1, 2, 3.2]) for (const [dy, dp] of ex.flat ? [[0, 0]] : [[0, 0], [0.9, -0.3], [-1.4, 0.3], [2.6, 0]]) {
+        o.zoom = o.zoomTo = z; o.yaw = y0 + dy; o.pitch = p0 + dp; o.vy = o.vp = 0; frame(2); const b = ed.el.getBoundingClientRect();
+        for (let i = 1; i < 26; i++) for (let j = 1; j < 18; j++) {
+          const x = (b.width * i) / 26, y = (b.height * j) / 18, h = ed.hit(x, y); if (!h || m.ctx.has(h.f) || m.f.get(h.f).length !== 4) continue;
+          const g = ed.loopAt(x, y); all++; const k = (by[z] = by[z] || [0, 0]); k[1]++; if (g) { ok++; k[0]++; }
+        }
+      }
+    }
+    TD.calm = calm; return { ok, all, доля: +(ok / all).toFixed(3), по_зуму: Object.fromEntries(Object.entries(by).map(([k, v]) => [k, +(v[0] / v[1]).toFixed(3)])) };
+  };
 })();

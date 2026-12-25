@@ -59,7 +59,7 @@
   TD.subdivide = function (m, levels = 2) {
     const ids = [...m.v.keys()], idx = new Map(ids.map((id, i) => [id, i]));
     let P = ids.map((id) => m.v.get(id).slice()), Q = P.map((p) => p.slice());
-    let F = [], src = [];
+    let F = [], src = [], W = [...m.t.E.values()].map((e) => [idx.get(e.a), idx.get(e.b)]); // W: рёбра исходной сетки, раздробленные вместе с поверхностью
     for (const [f, L] of m.f) { F.push(L.map((i) => idx.get(i))); src.push(f); }
     for (let s = 0; s < levels; s++) {
       const n = P.length, E = new Map(), vF = Array.from({ length: n }, () => []), vE = Array.from({ length: n }, () => []);
@@ -96,6 +96,7 @@
         nP.push(e.f.length === 2 ? V.mul(V.add(V.mul(mid, 2), V.add(fp[e.f[0]], fp[e.f[1]])), 0.25) : mid);
         nQ.push(V.lerp(Q[e.a], Q[e.b], 0.5));
       }
+      W = W.flatMap(([a, b]) => { const e = E.get(a < b ? a + '_' + b : b + '_' + a); return e ? [[a, e.id], [e.id, b]] : []; });
       const base = nP.length;
       fp.forEach((p, i) => { nP.push(p); nQ.push(fq[i]); });
       const nF = [], nS = [];
@@ -106,7 +107,7 @@
       }));
       P = nP; Q = nQ; F = nF; src = nS;
     }
-    return { P, Q, F, src };
+    return { P, Q, F, src, W };
   };
 
   // расстояние от точки до поверхности сетки
@@ -278,7 +279,7 @@
     for (const L of S.F) { T.push([S.P[L[0]], S.P[L[1]], S.P[L[2]]], [S.P[L[0]], S.P[L[2]], S.P[L[3]]]); }
     let bad = 0, w = 0;
     for (const p of pts) { const d = TD.distTo(T, p); w = Math.max(w, d); if (d > r) bad++; }
-    return { ok: !bad, note: bad ? 'держится ' + (pts.length - bad) + ' из ' + pts.length : '' };
+    return { ok: !bad, note: bad ? (pts.length - bad) + ' из ' + pts.length : '' };
   } });
   G.loopsIn = (axis, a, b, n, text) => ({ text, test(m) {
     const vals = [];

@@ -5,9 +5,9 @@
   TD.tools = {
     move: { name: 'Двигать', key: 'g', tip: 'Потяни вершину', icon: I('<path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/>') },
     knife: { name: 'Нож', key: 'k', tip: 'Нажми на первую точку, потом на вторую', icon: I('<path d="M4 20 15 9M13 7l4-4c3 2 4 5 3 8l-3 2z"/><path d="M4 20h6" stroke-dasharray="1.5 3"/>') },
-    loop: { name: 'Лупкат', key: 'l', tip: 'Нажми на ребро: петля пройдёт через него', icon: I('<ellipse cx="12" cy="12" rx="9" ry="5"/><path d="M12 3v4M12 17v4M7 4v3.6M17 4v3.6M7 16.4V20M17 16.4V20"/>') },
+    loop: { name: 'Лупкат', key: 'l', tip: 'Веди по модели: петля пройдёт под курсором', icon: I('<ellipse cx="12" cy="12" rx="9" ry="5"/><path d="M12 3v4M12 17v4M7 4v3.6M17 4v3.6M7 16.4V20M17 16.4V20"/>') },
     dis: { name: 'Растворить', key: 'x', tip: 'Нажми на ребро или вершину', icon: I('<path d="M4 4h16v16H4z"/><path d="M12 4v16" stroke-dasharray="2 3.2"/>') },
-    dl: { name: 'Убрать петлю', key: 'u', tip: 'Нажми на ребро: уйдёт вся петля', icon: I('<ellipse cx="12" cy="12" rx="9" ry="5" stroke-dasharray="3 3"/><path d="M9 12h6"/>') },
+    dl: { name: 'Убрать петлю', key: 'u', tip: 'Нажми на ребро: уйдёт вся петля', icon: I('<path d="M7.500 7.700C4.800 8.600 3 10.200 3 12c0 2.800 4 5 9 5 1.300 0 2.600-.15 3.700-.4M10 7.100c.65-.07 1.300-.1 2-.1 5 0 9 2.200 9 5 0 1.300-.9 2.500-2.300 3.400M4 4l16 16"/>') },
     merge: { name: 'Слить', key: 'm', tip: 'Перетащи вершину на соседнюю', icon: I('<circle cx="5" cy="12" r="2.4"/><circle cx="19" cy="12" r="2.4"/><path d="M8.5 12h3M9.8 10l2 2-2 2M15.5 12h-1"/>') },
     spin: { name: 'Повернуть', key: 'r', tip: 'Нажми на ребро, оно повернётся', icon: I('<path d="M7 17 17 7"/><path d="M18 13a7 7 0 0 1-9 6M6 11a7 7 0 0 1 9-6"/><path d="M8 21l1-2-2-1.4M16 3l-1 2 2 1.4"/>') },
     draw: { name: 'Рисовать', key: 'f', tip: 'Отметь четыре угла будущей грани', icon: I('<path d="M5 7 18 5l1 13-13 1z"/><circle cx="5" cy="7" r="1.7"/><circle cx="18" cy="5" r="1.7"/><circle cx="19" cy="18" r="1.7"/><circle cx="6" cy="19" r="1.7"/>') },
@@ -28,16 +28,21 @@
     // cb: commit(name), live(), say(text), pick(...)
     constructor(el, win, ex, m, cb) {
       this.el = el; this.w = win; this.mv = win.mv; this.ex = ex; this.m = m; this.cb = cb; this.past = []; this.next = []; this.count = 0; this.tool = null; this.ptr = new Map(); this.off = false; this.chain = [];
-      this.h = { pointerdown: (e) => this.down(e), pointermove: (e) => this.move(e), pointerup: (e) => this.up(e), pointercancel: (e) => this.up(e, true), pointerleave: () => { if (!this.ptr.size) this.hover(null); }, wheel: (e) => { e.preventDefault(); this.zoom(Math.exp(-e.deltaY * 0.0012)); }, contextmenu: (e) => e.preventDefault(), dblclick: (e) => e.preventDefault() };
+      this.h = { pointerdown: (e) => this.down(e), pointermove: (e) => this.move(e), pointerup: (e) => this.up(e), pointercancel: (e) => this.up(e, true), pointerleave: () => { if (!this.ptr.size) this.hover(null); }, wheel: (e) => { e.preventDefault(); this.zoom(Math.exp(-e.deltaY * 0.0012), this.xy(e)); if (!this.ptr.size) this.hover(this.xy(e)); }, contextmenu: (e) => e.preventDefault(), dblclick: (e) => e.preventDefault() };
       for (const k in this.h) el.addEventListener(k, this.h[k], { passive: false });
     }
     free() { for (const k in this.h) this.el.removeEventListener(k, this.h[k]); }
-    zoom(k) { const o = this.w.orbit; o.zoomTo = Math.max(0.6, Math.min(3.2, o.zoomTo * k)); this.mv.busy = 0.3; }
+    // точка под курсором остаётся на месте, а при отдалении модель возвращается в центр
+    zoom(k, at) {
+      const o = this.w.orbit, mid = this.mv.mid, was = o.zoomTo; o.zoomTo = Math.max(0.6, Math.min(4, was * k)); k = o.zoomTo / was; this.mv.busy = 0.5; if (k === 1) return;
+      const F = o.focusTo || mid, h = k > 1 && at && this.hit(at[0], at[1]);
+      if (h) o.focusTo = V.add(h.p, V.mul(V.sub(F, h.p), 1 / k)); else if (k < 1) o.focusTo = V.lerp(mid, F, Math.max(0, (o.zoomTo - 1) / Math.max(0.01, was - 1)));
+    }
     set(tool) { this.tool = tool; this.chain = []; this.dragV = null; this.hover(null); this.el.style.cursor = tool ? 'crosshair' : 'grab'; }
     xy(e) { const b = this.el.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; }
     get fat() { return this.touch ? 1.55 : 1; }
     // размер средней клетки на экране: палец не должен хватать вершину через полклетки
-    get cell() { const o = this.w.orbit, c = o.cam; return (this.mv.unit * this.w.at.h) / (2 * Math.tan((c.fov * Math.PI) / 360) * o.dist); }
+    get cell() { return this.mv.unit / (this.mv.pxu * this.w.orbit.dist); }
 
     // ---------- выбор под курсором ----------
     hit(x, y) {
@@ -58,6 +63,23 @@
       }
       return b;
     }
+    // ребро для инструмента: сначала из грани под курсором, на любом расстоянии, потом по близости.
+    // near ограничивает расстояние для инструментов, где промах дорого стоит
+    pick(x, y, R, ok, h, near) {
+      if (h) {
+        const L = this.m.f.get(h.f), K = new Set(L.map((a, i) => ek(a, L[(i + 1) % L.length])));
+        const e = this.edge(x, y, near ? Math.max(R, this.cell * 0.45) : 1e6, (q) => K.has(q.k) && (!ok || ok(q)), null); if (e) return e;
+      }
+      return this.edge(x, y, R, ok, h);
+    }
+    // доля вдоль ребра, при которой линия петли проходит через точку p на квадрате L
+    under(L, e, p) {
+      const i = L.indexOf(e.a), f = L[(i + 1) % 4] === e.b, P = (k) => this.mv.at(L[(i + k) % 4]);
+      const A = P(0), B = f ? P(1) : P(3), D = f ? P(3) : P(1), C = P(2), n = V.cross(V.sub(C, A), V.sub(D, B));
+      const side = (t) => { const a = V.lerp(A, B, t), b = V.lerp(D, C, t); return V.dot(V.cross(V.sub(b, a), V.sub(p, a)), n); };
+      let lo = 0, hi = 1; const s0 = side(0); if (s0 * side(1) >= 0) return e.t;
+      for (let k = 0; k < 22; k++) { const t = (lo + hi) / 2; if (side(t) * s0 > 0) lo = t; else hi = t; } return (lo + hi) / 2;
+    }
     plane(x, y, z = 0) { const r = TD.ray(this.w, x, y); if (Math.abs(r.d[2]) < 1e-6) return null; const t = (z - r.o[2]) / r.d[2]; return V.add(r.o, V.mul(r.d, t)); }
     onGuide(x, y) { const T = this.mv.guideTris; if (!T) return null; const r = TD.ray(this.w, x, y); let b = null; for (const [p, q, s] of T) { const t = TD.rayTri(r, p, q, s); if (t && (!b || t.t < b)) b = t.t; } return b == null ? null : V.add(r.o, V.mul(r.d, b)); }
     surf(x, y) { return this.ex.flat ? this.plane(x, y) : this.onGuide(x, y); }
@@ -71,8 +93,9 @@
       return null;
     }
     loopAt(x, y) {
-      const h = this.hit(x, y), e = this.edge(x, y, 26, (q) => q.f.some((f) => !this.m.ctx.has(f)), h); if (!e) return null;
-      const t = Math.abs(e.t - 0.5) < 0.06 ? 0.5 : Math.max(0.05, Math.min(0.95, e.t)), R = this.m.ring(e.k); if (!R) return null;
+      const m = this.m, quad = (f) => !m.ctx.has(f) && m.f.get(f).length === 4, h = this.hit(x, y), e = this.pick(x, y, 30, (q) => q.f.some(quad), h); if (!e) return null;
+      const L = h && m.f.get(h.f), u = L && L.length === 4 && L.includes(e.a) && L.includes(e.b) ? this.under(L, e, h.p) : e.t;
+      const t = Math.abs(u - 0.5) < 0.05 ? 0.5 : Math.max(0.05, Math.min(0.95, u)), R = this.m.ring(e.k); if (!R) return null;
       const bad = R.edges.some((q) => this.m._lockedEdge(this.m.edge(q.a, q.b))), ref = R.edges.find((q) => ek(q.a, q.b) === e.k), k = ref.a === e.a ? t : 1 - t;
       return { k: e.k, t, bad, closed: R.closed, P: R.edges.map((q) => V.lerp(this.mv.lifted(q.a), this.mv.lifted(q.b), k)) };
     }
@@ -89,9 +112,9 @@
           case 'move': case 'merge': { const v = this.vert(x, y, 26, (q) => !m.lock.has(q) && this.mine(q), h); if (v != null) { H.v.set(v, { c: P.hot, r: 0.15 }); key = 'v' + v; } break; }
           case 'knife': { const k = this.knifeAt(x, y); this.kn = k; if (k) { H.dots.push([this.out(k.p), this.chain.length || !k.f ? P.hot : P.ink, k.v != null ? 0.14 : 0.1]); key = k.v != null ? 'v' + k.v : k.e ? 'e' + k.e : ''; } break; }
           case 'loop': { const L = this.loopAt(x, y); if (L) { const c = L.bad ? P.bad : P.hot; L.P.forEach((q, i) => { if (i || L.closed) H.lines.push([q, L.P[(i + L.P.length - 1) % L.P.length], c, 0.04]); H.dots.push([q, c, 0.075]); }); key = 'l' + L.k; } break; }
-          case 'dis': { const v = this.vert(x, y, 12, (q) => !m.lock.has(q), h), e = v == null && this.edge(x, y, 20, (q) => !m._lockedEdge(q) && q.f.length === 2, h); if (v != null) { H.v.set(v, { c: P.bad, r: 0.15 }); for (const n of m.t.ve.get(v)) H.e.push([ek(v, n), P.bad]); key = 'v' + v; } else if (e) { H.e.push([e.k, P.bad, 0.055]); key = 'e' + e.k; } break; }
-          case 'dl': case 'markl': { const e = this.edge(x, y, 24, null, h); if (e) { const L = m.loop(e.k).edges; for (const k of L) H.e.push([k, this.tool === 'dl' ? P.bad : P.hot, 0.055]); key = 'o' + L.slice().sort()[0]; } break; }
-          case 'spin': case 'mark': { const e = this.edge(x, y, 24, (q) => (this.tool === 'mark' || (!m._lockedEdge(q) && q.f.length === 2)), h); if (e) { H.e.push([e.k, P.hot, 0.06]); key = 'e' + e.k; } break; }
+          case 'dis': { const v = this.vert(x, y, 12, (q) => !m.lock.has(q), h), e = v == null && this.pick(x, y, 20, (q) => !m._lockedEdge(q) && q.f.length === 2, h, 1); if (v != null) { H.v.set(v, { c: P.bad, r: 0.15 }); for (const n of m.t.ve.get(v)) H.e.push([ek(v, n), P.bad]); key = 'v' + v; } else if (e) { H.e.push([e.k, P.bad, 0.055]); key = 'e' + e.k; } break; }
+          case 'dl': case 'markl': { const e = this.pick(x, y, 24, null, h); if (e) { const L = m.loop(e.k).edges; for (const k of L) H.e.push([k, this.tool === 'dl' ? P.bad : P.hot, 0.055]); key = 'o' + L.slice().sort()[0]; } break; }
+          case 'spin': case 'mark': { const e = this.pick(x, y, 24, (q) => (this.tool === 'mark' || (!m._lockedEdge(q) && q.f.length === 2)), h, 1); if (e) { H.e.push([e.k, P.hot, 0.06]); key = 'e' + e.k; } break; }
           case 'extr': { const e = this.edge(x, y, 28, (q) => q.f.length === 1, h); if (e) { H.e.push([e.k, P.hot, 0.07]); key = 'e' + e.k; } break; }
           case 'del': case 'flip': case 'inset': case 'pickf': if (h && !m.ctx.has(h.f)) { H.f.set(h.f, { c: this.tool === 'del' ? P.bad : P.hot, k: this.tool === 'pickf' ? 0.22 : 0.45, h: 0.55 }); key = 'f' + h.f; } break;
           case 'pickv': { const v = this.vert(x, y, 28, (q) => this.mine(q) && !m.ctx.size | m.t.vf.get(q).some((f) => !m.ctx.has(f)), h); if (v != null) { H.v.set(v, { c: P.hot, r: 0.16 }); for (const n of m.t.ve.get(v)) H.e.push([ek(v, n), P.hot, 0.035]); key = 'v' + v; } break; }
@@ -102,7 +125,7 @@
       this.drawChain(H, p);
       if (key !== this.key) { this.key = key; if (key) TD.sound.play('tick'); }
     }
-    out(p) { return this.ex.flat ? [p[0], p[1], this.mv.unit * 0.11] : V.add(p, V.mul(V.norm(V.sub(this.mv.camPos, p)), this.mv.unit * 0.06)); }
+    out(p) { return this.ex.flat ? [p[0], p[1], this.mv.unit * 0.02] : V.add(p, V.mul(V.norm(V.sub(this.mv.camPos, p)), this.mv.unit * 0.02)); }
     drawChain(H, p) {
       const P = TD.pal, c = this.chain; if (!c.length) return;
       const pt = (q) => this.out(q.v != null ? this.m.v.get(q.v) : q.p); c.forEach((q, i) => { H.dots.push([pt(q), P.hot, 0.12]); if (i) H.lines.push([pt(c[i - 1]), pt(q), P.hot, 0.04]); });
@@ -136,7 +159,7 @@
     move(e) {
       const p = this.xy(e), was = this.ptr.get(e.pointerId); if (!was) { this.touch = e.pointerType === 'touch'; if (!this.ptr.size) this.hover(p); return; }
       const now = performance.now(), dt = (now - this.last) / 1000; this.last = now; this.ptr.set(e.pointerId, p); const dx = p[0] - was[0], dy = p[1] - was[1]; this.moved = Math.max(this.moved || 0, Math.hypot(p[0] - this.t0[0], p[1] - this.t0[1]));
-      if (this.ptr.size === 2) { const q = [...this.ptr.values()], d = Math.hypot(q[0][0] - q[1][0], q[0][1] - q[1][1]); if (this.pinch) this.zoom(d / this.pinch); this.pinch = d; this.w.orbit.turn(dx / 2, dy / 2, dt); return; }
+      if (this.ptr.size === 2) { const q = [...this.ptr.values()], d = Math.hypot(q[0][0] - q[1][0], q[0][1] - q[1][1]); if (this.pinch) this.zoom(d / this.pinch, [(q[0][0] + q[1][0]) / 2, (q[0][1] + q[1][1]) / 2]); this.pinch = d; this.w.orbit.turn(dx / 2, dy / 2, dt); return; }
       if (this.mode === 'tap' && this.moved > 12 && (this.empty || !this.ex.flat)) { this.mode = 'orbit'; this.w.orbit.drag = true; }
       if (this.mode === 'orbit') { this.w.orbit.turn(dx, dy, dt); this.mv.busy = 0.3; return; }
       if (this.mode === 'drag') return this.dragTo(p);
@@ -179,11 +202,11 @@
       const [x, y] = p, m = this.m, h = this.hit(x, y), P = (e) => m.mid(e.k);
       switch (this.tool) {
         case 'loop': { const L = this.loopAt(x, y); if (L) L.bad ? this.fail('loop') : this.act('loop', () => m.loopCut(L.k, L.t), m.mid(L.k)); break; }
-        case 'dis': { const v = this.vert(x, y, 12, (q) => !m.lock.has(q), h); if (v != null) { this.act('dis', () => m.dissolveVert(v), m.v.get(v).slice()); break; } const e = this.edge(x, y, 20, null, h); if (e) this.act('dis', () => m.dissolveEdge(e.a, e.b), P(e)); break; }
-        case 'dl': { const e = this.edge(x, y, 24, null, h); if (e) this.act('dl', () => m.dissolveLoop(e.k), P(e), 'dis'); break; }
-        case 'spin': { const e = this.edge(x, y, 24, (q) => !m._lockedEdge(q) && q.f.length === 2, h); if (e) this.act('spin', () => m.spin(e.a, e.b), P(e)); break; }
-        case 'mark': { const e = this.edge(x, y, 24, null, h); if (e) this.act('mark', () => m.mark(e.k), P(e)); break; }
-        case 'markl': { const e = this.edge(x, y, 24, null, h); if (e) { const L = m.loop(e.k).edges, on = !L.every((k) => m.marks.has(k)); this.act('markl', () => { L.forEach((k) => m.mark(k, on)); return true; }, P(e)); TD.sound.play('mark'); } break; }
+        case 'dis': { const v = this.vert(x, y, 12, (q) => !m.lock.has(q), h); if (v != null) { this.act('dis', () => m.dissolveVert(v), m.v.get(v).slice()); break; } const e = this.pick(x, y, 20, (q) => !m._lockedEdge(q) && q.f.length === 2, h, 1); if (e) this.act('dis', () => m.dissolveEdge(e.a, e.b), P(e)); break; }
+        case 'dl': { const e = this.pick(x, y, 24, null, h); if (e) this.act('dl', () => m.dissolveLoop(e.k), P(e), 'dis'); break; }
+        case 'spin': { const e = this.pick(x, y, 24, (q) => !m._lockedEdge(q) && q.f.length === 2, h, 1); if (e) this.act('spin', () => m.spin(e.a, e.b), P(e)); break; }
+        case 'mark': { const e = this.pick(x, y, 24, null, h, 1); if (e) this.act('mark', () => m.mark(e.k), P(e)); break; }
+        case 'markl': { const e = this.pick(x, y, 24, null, h); if (e) { const L = m.loop(e.k).edges, on = !L.every((k) => m.marks.has(k)); this.act('markl', () => { L.forEach((k) => m.mark(k, on)); return true; }, P(e)); TD.sound.play('mark'); } break; }
         case 'del': case 'flip': if (h && !m.ctx.has(h.f)) this.act(this.tool, () => (this.tool === 'del' ? m.deleteFace(h.f) : m.flip(h.f)), h.p); break;
         case 'inset': if (h && !m.ctx.has(h.f)) this.act('inset', () => m.inset(h.f, 0.3) != null, h.p); break;
         case 'draw': this.drawPoint(x, y, h); break;

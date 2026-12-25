@@ -1,15 +1,15 @@
-// Топодром: 3D-вид. Каждая грань это мягкая плитка, рёбра это канавки между плитками.
+// Топодром: 3D-вид. Сетка плоская: грани, тонкие рёбра и вершины. Плитки остались только у пончика на главной.
 (function (root) {
   const TD = root.TD, { V, ek, ekSplit, polyNormal, earcut } = TD, T = root.THREE;
   const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
 
   // цвета берём из CSS, чтобы тема была одна на весь сайт
   TD.palette = function () {
-    const p = {}, el = document.createElement('i'), c = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    const p = TD.pal || {}, el = document.createElement('i'), c = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
     document.body.appendChild(el);
-    for (const n of ['ink', 'quad', 'tri', 'ngon', 'ctx', 'glaze', 'p3', 'p5', 'p6', 'hot', 'good', 'bad', 'groove', 'back1', 'back2', 'dough', 'choco', 'clay', 'neutral', 'pin']) {
+    for (const n of ['ink', 'quad', 'tri', 'ngon', 'ctx', 'glaze', 'p3', 'p5', 'p6', 'hot', 'good', 'bad', 'groove', 'back1', 'back2', 'dough', 'choco', 'clay', 'neutral', 'pin', 'vert', 'under', 'edge2', 'hatch', 'wire', 'pink', 'guide', 'shade', 'deco', 'zebra']) {
       el.style.color = 'var(--m-' + n + ')'; c.fillStyle = getComputedStyle(el).color; c.fillRect(0, 0, 1, 1);
-      const d = c.getImageData(0, 0, 1, 1).data; p[n] = [d[0] / 255, d[1] / 255, d[2] / 255];
+      const d = c.getImageData(0, 0, 1, 1).data; (p[n] = p[n] || [0, 0, 0]).splice(0, 3, d[0] / 255, d[1] / 255, d[2] / 255); // массивы те же: материалы держат на них ссылки
     }
     el.remove();
     return (TD.pal = p);
@@ -30,9 +30,9 @@
       float st=step(0.5,fract((gl_FragCoord.x+gl_FragCoord.y)/(13.0*uDpr)));
       vec3 c=vC;
       if(uBase>0.5){ c=fr?uInk:mix(uB1,uB2,st); }
-      else if(vFx>0.01){ c=mix(c,mix(c,uInk,0.5),st*vFx); }
+      else if(vFx>0.01){ c=mix(c,mix(c,uInk,0.55),st*vFx); }
       float w=smoothstep(-0.55,0.9,dot(n,L));
-      vec3 o=c*mix(vec3(0.60,0.48,0.62),vec3(1.05,1.03,1.03),w);
+      vec3 o=c*mix(vec3(0.70,0.65,0.80),vec3(1.02,1.02,1.02),w);
       if(uZebra>0.5){ vec3 r=reflect(-v,n); float z=sin((r.y*0.9+r.x*0.35)*17.0); float a=fwidth((r.y*0.9+r.x*0.35)*17.0); o=mix(uInk,vec3(1.0,0.96,0.98),smoothstep(-a,a,z)); o*=mix(0.82,1.0,w); }
       o+=uGloss*0.42*pow(max(dot(n,h),0.0),48.0);
       o+=uGloss*0.10*pow(1.0-max(dot(n,v),0.0),3.0);
@@ -43,9 +43,13 @@
     return new T.ShaderMaterial({
       vertexShader: VS, fragmentShader: FS, side: T.DoubleSide, transparent: !!o.alpha, depthWrite: !o.alpha,
       extensions: { derivatives: true },
-      uniforms: { uInk: { value: p.groove }, uB1: { value: p.back1 }, uB2: { value: p.back2 }, uGloss: { value: o.gloss == null ? 1 : o.gloss }, uBase: { value: o.base ? 1 : 0 }, uZebra: { value: o.zebra ? 1 : 0 }, uDpr: { value: Math.min(2, root.devicePixelRatio || 1) }, uFlat: { value: o.flat ? 1 : 0 }, uAlpha: { value: o.alpha || 1 } },
+      uniforms: { uInk: { value: o.ink || p.groove }, uB1: { value: p.back1 }, uB2: { value: p.back2 }, uGloss: { value: o.gloss == null ? 1 : o.gloss }, uBase: { value: o.base ? 1 : 0 }, uZebra: { value: o.zebra ? 1 : 0 }, uDpr: { value: Math.min(2, root.devicePixelRatio || 1) }, uFlat: { value: o.flat ? 1 : 0 }, uAlpha: { value: o.alpha || 1 } },
     });
   }
+
+  // мягкая тень: пятно под объёмной моделью или рамка за плоской сеткой
+  const SHADE = `precision highp float; uniform vec3 uC; uniform float uA; uniform vec2 uIn; varying vec2 q;
+    void main(){ vec2 d=max(abs(q)-uIn,0.0)/(1.0-uIn); gl_FragColor=vec4(uC,uA*pow(1.0-smoothstep(0.0,1.0,length(d)),1.5)); }`;
 
   // буфер, который растёт по мере надобности
   class Geo {
@@ -91,20 +95,31 @@
   class MeshView {
     constructor(m, opt = {}) {
       this.opt = opt; this.won = null; this.wonT = 0; this.scene = new T.Scene();
-      this.tiles = new Geo(mat(), 0); this.base = new Geo(mat({ base: 1, gloss: 0 }), 0); this.sm = new Geo(mat({ zebra: opt.zebra }), 1);
-      this.dots = new Inst(new T.IcosahedronGeometry(1, 2), mat(), 1200, 0);
-      this.rods = new Inst(new T.CylinderGeometry(1, 1, 1, 8), mat({ gloss: 0.3 }), 1600, 0);
-      this.cage = new Inst(new T.CylinderGeometry(1, 1, 1, 5), mat({ flat: 1 }), 1600, 1);
+      const P = TD.pal || TD.palette();
+      this.tiles = new Geo(mat(opt.tiles ? { gloss: 0.7 } : { gloss: 0, ink: P.hatch }), 0); this.base = new Geo(mat({ base: 1, gloss: 0, ink: opt.tiles ? P.groove : P.under }), 0); this.sm = new Geo(mat({ zebra: opt.zebra, ink: P.zebra, gloss: opt.zebra ? 1 : 0.55 }), 1);
+      this.dots = new Inst(new T.IcosahedronGeometry(1, 2), mat(), 3000, 0);
+      this.rods = new Inst(new T.CylinderGeometry(1, 1, 1, 8), mat({ flat: 1 }), 5000, 0);
+      this.cage = new Inst(new T.CylinderGeometry(1, 1, 1, 5), mat({ flat: 1 }), 9000, 1);
       this.over = new Geo(mat({ flat: 1, alpha: 0.26 }), 0); this.ghost = new Geo(mat({ alpha: 0.8, gloss: 0.7 }), 0); this.ghost.mesh.material.side = T.FrontSide;
       this.over.mesh.renderOrder = 3; this.ghost.mesh.renderOrder = 2;
       this.crumbs = new Inst(new T.CapsuleGeometry(0.5, 1.5, 3, 6), mat(), 220, 0); this.crumbs.mesh.layers.enable(1);
+      this.shade = new T.Mesh(new T.PlaneGeometry(2, 2), new T.ShaderMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, uniforms: { uC: { value: P.shade }, uA: { value: 0 }, uIn: { value: new T.Vector2(0, 0) } }, vertexShader: 'varying vec2 q; void main(){ q=position.xy; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }', fragmentShader: SHADE }));
+      this.shade.renderOrder = -1; this.shade.frustumCulled = false; this.shade.layers.enable(1); this.scene.add(this.shade);
       for (const k of ['tiles', 'base', 'sm', 'dots', 'rods', 'cage', 'over', 'ghost', 'crumbs']) this.scene.add(this[k].mesh);
       this.vs = new Map(); this.fs = new Map(); this.waves = []; this.parts = [];
       this.hi = this.blank(); this.time = 0; this.smooth = { x: opt.smooth ? 1 : 0, v: 0, to: opt.smooth ? 1 : 0 }; this.bend = { x: 0, v: 0, to: 0 };
-      this.busy = 1; this.setMesh(m, true);
+      this.busy = 1; this.pxu = 0.0009; this.setMesh(m, true);
     }
     blank() { return { v: new Map(), e: [], f: new Map(), lines: [], dots: [] }; }
-    free() { for (const k of ['tiles', 'base', 'sm', 'dots', 'rods', 'cage', 'over', 'ghost', 'crumbs']) this[k].free(); }
+    free() { for (const k of ['tiles', 'base', 'sm', 'dots', 'rods', 'cage', 'over', 'ghost', 'crumbs']) this[k].free(); this.shade.geometry.dispose(); this.shade.material.dispose(); }
+    ground(up, flat, tilt) {
+      const s = this.shade, u = s.material.uniforms, h = this.half, m = this.mid, k = this.unit;
+      if (this.opt.deform || this.opt.swing || (flat && this.full < 0.6)) { u.uA.value = 0; return; } // гнётся или почти пустая: тень соврала бы о форме
+      if (flat) { const a = h[0] + k * 0.7, b = h[1] + k * 0.7; s.scale.set(a, b, 1); s.position.set(m[0] + k * 0.1, m[1] - k * 0.28, m[2] - k * 0.35); u.uIn.value.set((h[0] - k * 0.25) / a, (h[1] - k * 0.25) / b); u.uA.value = 0.34; return; }
+      const z = up === 'z', a = Math.max(h[0], h[z ? 1 : 2] * 0.7), b = Math.max(h[z ? 1 : 2], h[0] * 0.7), low = this.rad * 0.03;
+      s.scale.set(a * 1.75, b * 1.75, 1); s.rotation.x = z ? 0 : -Math.PI / 2; u.uA.value = 0.62 * Math.max(0, Math.min(1, tilt * 2.4));
+      if (z) s.position.set(m[0] + a * 0.12, m[1] - b * 0.06, m[2] - h[2] - low); else s.position.set(m[0] + a * 0.12, m[1] - h[1] - low, m[2] + b * 0.06);
+    }
 
     setMesh(m, fresh) {
       this.m = m;
@@ -113,6 +128,7 @@
         const P = [...m.v.values()], mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
         for (const p of P) for (let i = 0; i < 3; i++) { mn[i] = Math.min(mn[i], p[i]); mx[i] = Math.max(mx[i], p[i]); }
         this.mid = V.lerp(mn, mx, 0.5); this.half = V.mul(V.sub(mx, mn), 0.5); this.rad = Math.max(...P.map((p) => V.dist(p, this.mid)));
+        this.full = [...m.f.values()].reduce((s, L) => s + L.reduce((a, v, i) => { const p = m.v.get(v), q = m.v.get(L[(i + 1) % L.length]); return a + (p[0] * q[1] - q[0] * p[1]) / 2; }, 0), 0) / (4 * this.half[0] * this.half[1] || 1);
         const L = [...m.t.E.values()].map((e) => V.dist(m.v.get(e.a), m.v.get(e.b))).sort((a, b) => a - b);
         this.unit = this.opt.unit || Math.min(L[Math.floor(L.length / 2)] || 1, this.rad * 0.5, 1.15);
       }
@@ -147,7 +163,7 @@
     at(v) { return this.pos.get(v) || this.m.v.get(v); }
 
     step(dt) {
-      const m = this.m, calm = TD.calm(), opt = this.opt; this.time += dt;
+      const m = this.m, calm = TD.calm(), opt = this.opt, P = TD.pal; this.time += dt;
       if (this.won != null) { this.wonT += dt; if (this.wonT < 2) this.busy = Math.max(this.busy, 0.3); }
       if (m.t !== this.lastT) { this.refresh(); this.busy = Math.max(this.busy, 1); }
       // вершины на пружинах
@@ -181,15 +197,55 @@
       this.bendNow = swing;
       if (opt.deform) { for (const [id, p] of pos) pos.set(id, opt.deform(p, swing)); if (opt.swing || Math.abs(this.bend.v) > 0.001) moving += 1; }
 
-      this.drawTiles(dt, pos);
+      if (opt.tiles) this.drawTiles(dt, pos); else this.drawFaces(dt, pos);
       this.drawMarks(dt, pos);
       TD.spring(this.smooth, this.smooth.to, 90, 13, dt);
       if (calm) this.smooth.x = this.smooth.to;
       if (Math.abs(this.smooth.v) > 0.002) moving += 1;
       if (opt.pip || this.smooth.x > 0.002 || this.smooth.to) this.drawSmooth(pos);
-      if (this.parts.length) { this.drawCrumbs(dt); moving += 1; } else if (this.crumbs.mesh.count) { this.crumbs.start(); this.crumbs.end(); }
+      if (opt.candy) { this.crumbs.start(); for (const [a, b, c, r] of opt.candy()) this.crumbs.put(rodM(a, b, r), P[c]); this.crumbs.end(); }
+      else if (this.parts.length) { this.drawCrumbs(dt); moving += 1; } else if (this.crumbs.mesh.count) { this.crumbs.start(); this.crumbs.end(); }
       if (moving > 0.01 || opt.swing) this.busy = Math.max(this.busy, 0.3);
       this.busy -= dt;
+    }
+
+    // цвет, нажатие и пружина одной грани
+    faceState(f, dt, k1, rest) {
+      const P = TD.pal, opt = this.opt, s = this.fs.get(f), kind = this.kind.get(f), hot = this.hi.f.get(f);
+      let want = opt.color ? opt.color(f, kind, s) : kind === 'ctx' ? P.ctx : opt.plain ? P.neutral : P[kind];
+      if (this.won != null && kind !== 'ctx') { const d = V.dist(s.ctr, this.won) * 0.07; if (this.wonT > d) { want = P.glaze; if (!s.won) { s.won = 1; s.lift.v += opt.tiles ? 9 : -9; } } }
+      if (opt.tint && kind !== 'ctx') want = opt.tint(s.ctr, want);
+      if (hot && hot.c) want = V.lerp(want, hot.c, hot.k == null ? 0.75 : hot.k);
+      if (!s.c) s.c = want.slice(); else s.c = V.lerp(s.c, want, k1);
+      if (s.lag > 0) s.lag -= dt;
+      const goal = kind === 'ctx' ? rest : (hot ? hot.h == null ? 0.72 : hot.h : 1) - s.press * 0.75;
+      s.press *= Math.exp(-dt * 5);
+      if (TD.calm()) s.lift.x = goal; else if (s.lag <= 0) { TD.spring(s.lift, goal, 340, 15, dt); if (Math.abs(s.lift.v) > 0.03) this.busy = Math.max(this.busy, 0.3); }
+      s.fx += ((opt.badFaces && opt.badFaces.has(f) ? 1 : 0) - s.fx) * k1;
+      return s;
+    }
+
+    // плоская сетка. В покое грань занимает весь многоугольник, а от нажатия и при появлении на миг сжимается внутрь
+    drawFaces(dt, pos) {
+      const m = this.m, u = this.unit, G = this.tiles, B = this.base, U = TD.pal.under, k1 = 1 - Math.exp(-dt * 11);
+      let nv = 0, ni = 0; for (const L of m.f.values()) { nv += L.length + 1; ni += 3 * L.length; } G.start(nv, ni); B.start(nv, ni);
+      for (const [f, L] of m.f) {
+        const n = L.length, Q = L.map((v) => pos.get(v)), N = polyNormal(Q), s = this.faceState(f, dt, k1, 1), low = V.mul(N, -0.006 * u);
+        let minE = Infinity, convex = true; for (let i = 0; i < n; i++) minE = Math.min(minE, V.dist(Q[i], Q[(i + 1) % n]));
+        const g = Math.min(u * 0.5, minE) * 0.3 * Math.max(0, Math.min(1, 1 - s.lift.x)), T = [];
+        for (let i = 0; i < n; i++) {
+          const a = Q[(i + n - 1) % n], c = Q[i], b = Q[(i + 1) % n], n1 = V.norm(V.cross(N, V.sub(c, a))), n2 = V.norm(V.cross(N, V.sub(b, c)));
+          if (V.dot(V.cross(V.sub(c, a), V.sub(b, c)), N) < -1e-6) convex = false;
+          if (g < 1e-4 * u) { T.push(c); continue; } let q = V.add(n1, n2); q = V.len(q) < 1e-4 ? n1 : V.norm(q); T.push(V.add(c, V.mul(q, g / Math.max(0.4, V.dot(q, n1)))));
+        }
+        const ctr = (P) => V.mul(P.reduce((x, y) => V.add(x, y), [0, 0, 0]), 1 / n);
+        for (const [geo, P, off, col, fx] of [[G, T, [0, 0, 0], s.c, s.fx], [B, Q, low, U, 0]]) {
+          const ix = P.map((p) => geo.vert(V.add(p, off), N, col, fx));
+          if (convex) { const o = geo.vert(V.add(ctr(P), off), N, col, fx); for (let i = 0; i < n; i++) geo.tri(o, ix[i], ix[(i + 1) % n]); }
+          else for (const [a, b, c] of earcut(Q, N)) geo.tri(ix[a], ix[b], ix[c]);
+        }
+      }
+      G.end(); B.end();
     }
 
     drawTiles(dt, pos) {
@@ -198,19 +254,9 @@
       G.start(nv, ni); B.start(nv, ni);
       const k1 = 1 - Math.exp(-dt * 11);
       for (const [f, L] of m.f) {
-        const s = this.fs.get(f), n = L.length, Q = L.map((v) => pos.get(v)), N = polyNormal(Q), kind = this.kind.get(f), hot = this.hi.f.get(f);
-        let want = opt.color ? opt.color(f, kind, s) : kind === 'ctx' ? P.ctx : opt.plain ? P.neutral : P[kind];
-        if (this.won != null && kind !== 'ctx') { const d = V.dist(s.ctr, this.won) * 0.07; if (this.wonT > d) { want = P.glaze; if (!s.won) { s.won = 1; s.lift.v += 9; } } }
-        if (opt.tint && kind !== 'ctx') want = opt.tint(s.ctr, want);
-        if (hot && hot.c) want = V.lerp(want, hot.c, hot.k == null ? 0.75 : hot.k);
-        if (!s.c) s.c = want.slice(); else s.c = V.lerp(s.c, want, k1);
-        if (s.lag > 0) s.lag -= dt;
-        const goal = kind === 'ctx' ? 0.6 : (hot ? hot.h == null ? 0.72 : hot.h : 1) - s.press * 0.75;
-        s.press *= Math.exp(-dt * 5);
-        if (TD.calm()) s.lift.x = goal; else if (s.lag <= 0) { TD.spring(s.lift, goal, 340, 15, dt); if (Math.abs(s.lift.v) > 0.03) this.busy = Math.max(this.busy, 0.3); }
-        s.fx += ((opt.badFaces && opt.badFaces.has(f) ? 1 : 0) - s.fx) * k1;
+        const n = L.length, Q = L.map((v) => pos.get(v)), N = polyNormal(Q), s = this.faceState(f, dt, k1, 0.6);
         let minE = Infinity; for (let i = 0; i < n; i++) minE = Math.min(minE, V.dist(Q[i], Q[(i + 1) % n]));
-        const g = Math.min(u * 0.034, minE * 0.13), h = Math.min(u * 0.12, minE * 0.34) * Math.max(0.05, s.lift.x), slope = Math.min(u * 0.05, minE * 0.13);
+        const g = Math.min(u * 0.022, minE * 0.1), h = Math.min(u * 0.12, minE * 0.34) * Math.max(0.05, s.lift.x), slope = Math.min(u * 0.05, minE * 0.13);
         const col = s.c, inner = [], top = [], bot = []; let ctr = [0, 0, 0], convex = true;
         for (let i = 0; i < n; i++) {
           const a = Q[(i + n - 1) % n], c = Q[i], b = Q[(i + 1) % n], n1 = V.norm(V.cross(N, V.sub(c, a))), n2 = V.norm(V.cross(N, V.sub(b, c)));
@@ -233,28 +279,32 @@
       G.end(); B.end();
     }
 
-    lifted(v, k = 0.09) { const n = this.vn.get(v) || [0, 0, 1]; return V.add(this.pos.get(v), V.mul(n, this.unit * k)); }
+    lifted(v, k = 0.02) { const n = this.vn.get(v) || [0, 0, 1]; return V.add(this.pos.get(v), V.mul(n, this.unit * k)); }
 
     drawMarks(dt, pos) {
       const m = this.m, P = TD.pal, u = this.unit, D = this.dots, R = this.rods, hi = this.hi, opt = this.opt, du = Math.min(u, this.rad * 0.31);
+      const px = (p) => this.pxu * V.dist(p, this.camPos || [0, 0, 10]), size = (p) => Math.min(du, 56 * px(p));
       D.start(); R.start();
+      const rod = (a, b, c, r) => R.put(rodM(a, b, r * (opt.tiles ? u : size(V.lerp(a, b, 0.5)))), c);
+      const dash = opt.stitches ? (e) => e.f.length === 1 && m.lock.has(e.a) && m.lock.has(e.b) : () => false;
+      if (!opt.tiles) for (const e of m.t.E.values()) {
+        const a = pos.get(e.a), b = pos.get(e.b), w = Math.min(1.25 * px(V.lerp(a, b, 0.5)), 0.04 * u), c = e.f.length && e.f.every((f) => m.ctx.has(f)) ? P.edge2 : P.ink;
+        if (!dash(e)) { R.put(rodM(a, b, w), c); continue; }
+        const k = Math.max(2, Math.round(V.dist(a, b) / u / 0.2)); for (let i = 0; i < k; i++) R.put(rodM(V.lerp(a, b, (i + 0.2) / k), V.lerp(a, b, (i + 0.8) / k), w * 1.25), P.ink);
+      }
       if (!opt.bare) for (const [v] of m.v) {
         const s = this.vs.get(v), loose = !m.t.vf.get(v).length;
         if (!this.used.has(v) && !loose && !hi.v.has(v) && !(opt.showBorder && m.isBorder(v))) continue;
         const h = hi.v.get(v), pn = opt.showPoles && !(this.won != null) ? this.pole.get(v) : 0;
-        let r = m.lock.has(v) ? 0.055 : 0.082, c = m.lock.has(v) ? P.pin : P.glaze;
-        if (pn) { r = 0.115; c = pn === 3 ? P.p3 : pn === 5 ? P.p5 : P.p6; }
+        let r = m.lock.has(v) ? 0.062 : 0.088, c = m.lock.has(v) ? P.pin : P.vert;
+        if (pn) { r = 0.165; c = pn === 3 ? P.p3 : pn === 5 ? P.p5 : P.p6; }
         if (h) { r = Math.max(r, h.r || 0.13); c = h.c || c; }
         if (TD.calm()) s.s.x = r; else TD.spring(s.s, r, 420, 17, dt);
         if (Math.abs(s.s.v) > 0.01) this.busy = Math.max(this.busy, 0.25);
-        D.put(ballM(this.lifted(v, 0.075), Math.max(0.005, s.s.x) * du), c);
+        const q = this.lifted(v); D.put(ballM(q, Math.max(0.005, s.s.x) * size(q)), c);
       }
-      for (const [p, c, r] of hi.dots) D.put(ballM(p, (r || 0.09) * du), c);
-      const rod = (a, b, c, r) => R.put(rodM(a, b, r * (opt.lines && opt.bare ? u : du)), c);
-      if (opt.stitches) for (const e of m.t.E.values()) if (e.f.length === 1 && m.lock.has(e.a) && m.lock.has(e.b)) {
-        const a = this.lifted(e.a, 0.02), b = this.lifted(e.b, 0.02), k = Math.max(2, Math.round(V.dist(a, b) / u / 0.22)); for (let i = 0; i < k; i++) rod(V.lerp(a, b, (i + 0.2) / k), V.lerp(a, b, (i + 0.8) / k), P.ink, 0.024);
-      }
-      for (const k of m.marks) { const [a, b] = ekSplit(k); if (pos.has(a) && pos.has(b)) rod(this.lifted(a, 0.07), this.lifted(b, 0.07), P.bad, 0.045); }
+      for (const [p, c, r] of hi.dots) D.put(ballM(p, (r || 0.09) * size(p)), c);
+      for (const k of m.marks) { const [a, b] = ekSplit(k); if (pos.has(a) && pos.has(b)) rod(this.lifted(a), this.lifted(b), P.bad, 0.06); }
       for (const [k, c, r] of hi.e) { const [a, b] = ekSplit(k); if (pos.has(a) && pos.has(b)) rod(this.lifted(a), this.lifted(b), c, r || 0.05); }
       for (const [a, b, c, r] of hi.lines) rod(a, b, c, r || 0.04);
       if (opt.lines) for (const [a, b, c, r] of opt.lines) rod(a, b, P[c], r);
@@ -276,15 +326,14 @@
       G.end();
       const C = this.cage; C.start();
       if (!this.opt.zebra) { // линии исходной сетки, лёгшие на гладкую поверхность
-        const ids = [...m.v.keys()], ix = new Map(ids.map((q, i) => [q, i]));
-        for (const e of m.t.E.values()) C.put(rodM(V.add(X[ix.get(e.a)], V.mul(V.norm(N[ix.get(e.a)]), 0.004 * u)), V.add(X[ix.get(e.b)], V.mul(V.norm(N[ix.get(e.b)]), 0.004 * u)), 0.0075 * u), P.groove);
+        const up = (i) => V.add(X[i], V.mul(V.norm(N[i]), 0.004 * u)); for (const [a, b] of S.W) C.put(rodM(up(a), up(b), 0.008 * u), P.wire);
       }
       C.end();
     }
 
     sprinkle(p, n = 130) {
       if (TD.calm()) return;
-      const P = TD.pal, cs = [P.tri, P.p3, P.ngon, P.quad, P.p5, P.good], r = this.rad;
+      const P = TD.pal, cs = [P.tri, P.vert, P.ngon, P.pink, P.glaze, P.good], r = this.rad;
       for (let i = 0; i < n; i++) {
         const a = Math.random() * 6.283, q = Math.random();
         this.parts.push({ p: V.add(p, [(Math.random() - 0.5) * r * 0.5, (Math.random() - 0.5) * r * 0.5, 0]), v: [Math.cos(a) * r * (0.4 + q * 1.6), Math.sin(a) * r * (0.4 + q * 1.6), r * (0.5 + Math.random() * 1.3)], d: V.norm([Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5]), w: [Math.random() * 9 - 4.5, Math.random() * 9 - 4.5], c: cs[i % cs.length], t: 0, l: 1.3 + Math.random() * 1.1 });
@@ -301,9 +350,12 @@
       C.end();
     }
 
+    // тема сменилась: перекрасить то, что посчитано заранее
+    repaint() { this.smDirty = true; if (this.zoned) this.zones(this.zoned); if (this.guide) this.setGuide(this.guide); this.busy = 1.2; }
     // полупрозрачные зоны на плоскости
     zones(list) {
-      const G = this.over, P = TD.pal, z = this.unit * 0.17; G.start(1200, 3000); const N = [0, 0, 1];
+      this.zoned = list;
+      const G = this.over, P = TD.pal, z = this.unit * 0.012; G.start(1200, 3000); const N = [0, 0, 1];
       for (const q of list || []) {
         const c = P[q.kind];
         if (q.rect) { const [x0, y0, x1, y1] = q.rect, i = [[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]].map((p) => G.vert(p, N, c)); G.tri(i[0], i[1], i[2]); G.tri(i[0], i[2], i[3]); }
@@ -314,7 +366,7 @@
     // форма-подложка для ретопа
     setGuide(g) {
       const G = this.ghost; this.guide = g; this.guideTris = g ? TD.trisOf(g) : null; if (!g) { G.start(0, 0); G.end(); return; }
-      G.start(g.v.size, g.f.size * 6); const ix = new Map(); for (const [v, p] of g.v) ix.set(v, G.vert(V.mul(p, 0.985), g.vnormal(v), TD.pal.glaze));
+      G.start(g.v.size, g.f.size * 6); const ix = new Map(); for (const [v, p] of g.v) ix.set(v, G.vert(V.mul(p, 0.985), g.vnormal(v), TD.pal.guide));
       // под готовыми гранями подложку прячем, чтобы она не протыкала плитки
       const T = TD.trisOf(this.m), o = [0, 0, 0];
       for (const [f, L] of g.f) { const c = g.center(f), r = { o, d: V.norm(c) }; if (T.some(([a, b, e]) => TD.rayTri(r, a, b, e))) continue; for (const [a, b, c2] of earcut(L.map((v) => g.v.get(v)))) G.tri(ix.get(L[a]), ix.get(L[b]), ix.get(L[c2])); }
@@ -338,15 +390,15 @@
         } else { this.yaw += (this.vy + this.spin) * dt; this.pitch += this.vp * dt; const k = Math.exp(-dt * 3.2); this.vy *= k; this.vp *= k; }
       }
       const lim = this.flat ? 0.9 : 1.48; this.pitch = Math.max(-lim, Math.min(lim, this.pitch));
-      this.zoom += (this.zoomTo - this.zoom) * (1 - Math.exp(-dt * 12));
+      const ez = 1 - Math.exp(-dt * 12); this.zoom += (this.zoomTo - this.zoom) * ez; if (this.focusTo) this.focus = V.lerp(this.focus || mv.mid, this.focusTo, ez);
       const c = this.cam; if (Math.abs(c.aspect - aspect) > 1e-4) { c.aspect = aspect; }
       const t = Math.tan((c.fov * Math.PI) / 360), h = this.roll % 2 ? [mv.half[1], mv.half[0]] : mv.half, rot = (p) => { for (let i = 0; i < this.roll; i++) p = [-p[1], p[0], p[2]]; return p; };
-      const dist = (this.flat ? Math.max(h[1] / t, h[0] / (t * aspect)) * 1.13 + mv.unit : (mv.rad / Math.sin(Math.atan(t * Math.min(1, aspect)))) * (mv.opt.margin || 1.04)) / this.zoom;
+      const dist = (this.flat ? Math.max(h[1] / t, h[0] / (t * aspect)) * 1.13 + mv.unit : (mv.rad / Math.sin(Math.atan(t * Math.min(1, aspect)))) * (mv.opt.margin || 1.14)) / this.zoom;
       const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch), sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
-      const d = this.up === 'z' ? [cp * sy, -cp * cy, sp] : rot([cp * sy, sp, cp * cy]), up = this.up === 'z' ? [0, 0, 1] : rot([0, 1, 0]), m = mv.focus || mv.mid;
+      const d = this.up === 'z' ? [cp * sy, -cp * cy, sp] : rot([cp * sy, sp, cp * cy]), up = this.up === 'z' ? [0, 0, 1] : rot([0, 1, 0]), m = this.focus || mv.mid;
       c.position.set(m[0] + d[0] * dist, m[1] + d[1] * dist, m[2] + d[2] * dist); c.up.set(up[0], up[1], up[2]); c.lookAt(m[0], m[1], m[2]);
       c.near = Math.max(0.02, dist - mv.rad * 3); c.far = dist + mv.rad * 5; c.updateProjectionMatrix(); c.updateMatrixWorld(); this.dir = d; this.dist = dist;
-      mv.down = V.mul(up, -1); mv.camPos = [c.position.x, c.position.y, c.position.z];
+      mv.ground(this.up, this.flat, sp); mv.down = V.mul(up, -1); mv.camPos = [c.position.x, c.position.y, c.position.z];
     }
     get moving() { return this.drag || Math.abs(this.vy) + Math.abs(this.vp) > 0.004 || this.spin || Math.abs(this.zoom - this.zoomTo) > 0.001 || (this.flat && Math.abs(this.yaw - this.home[0]) + Math.abs(this.pitch - this.home[1]) > 0.0005); }
   }
@@ -381,9 +433,15 @@
       for (const w of this.wins) {
         const q = w.rect ? w.rect(b) : { x: 0, y: 0, w: b.width, h: b.height }; if (q.w < 4 || q.h < 4) continue; w.at = q;
         const first = !done.has(w.mv); if (w.before) w.before(dt);
-        w.orbit.step(dt, w.mv, q.w / q.h);
+        // окно шире рамки: модель вписана в рамку, но тень и приближённая сетка у её края не обрезаются
+        const fr = w.frame ? w.frame(b) : q; w.orbit.cam.view = w.frame ? { enabled: true, fullWidth: fr.w, fullHeight: fr.h, offsetX: q.x - fr.x, offsetY: q.y - fr.y, width: q.w, height: q.h } : null;
+        w.orbit.step(dt, w.mv, fr.w / fr.h); if (first) w.mv.pxu = (2 * Math.tan((w.orbit.cam.fov * Math.PI) / 360)) / fr.h;
         if (first) { w.mv.step(dt); done.add(w.mv); }
-        r.setScissor(q.x, b.height - q.y - q.h, q.w, q.h); r.setViewport(q.x, b.height - q.y - q.h, q.w, q.h); if (w.wipe) r.clear();
+        if (w.wipe) { // стираем под карточкой ровно её форму, вместе со скруглением
+          const z = w.wipe(b), y = Math.round(b.height) - z.y - z.h; r.setScissor(z.x, y + z.r, z.w, z.h - 2 * z.r); r.clear();
+          for (let i = 0; i < z.r; i += 2) { const k = z.r - Math.sqrt(z.r * z.r - (z.r - i - 1) ** 2); for (const q of [y + i, y + z.h - i - 2]) { r.setScissor(z.x + k, q, z.w - 2 * k, 2); r.clear(); } }
+        }
+        r.setScissor(q.x, b.height - q.y - q.h, q.w, q.h); r.setViewport(q.x, b.height - q.y - q.h, q.w, q.h);
         w.orbit.cam.layers.set(w.layer != null ? w.layer : w.mv.smooth.x > 0.02 || w.mv.smooth.to ? 1 : 0); r.render(w.mv.scene, w.orbit.cam);
       }
     }
