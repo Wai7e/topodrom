@@ -155,7 +155,7 @@
       this.pop = null;
       this.kind = new Map();
       for (const [f, L] of m.f) this.kind.set(f, m.ctx.has(f) ? 'ctx' : L.length === 4 ? 'quad' : L.length === 3 ? 'tri' : 'ngon');
-      this.pole = new Map(); for (const v of m.v.keys()) { const n = TD.pole(m, v); if (n) this.pole.set(v, n); }
+      this.pole = new Map(); for (const v of m.v.keys()) { const n = TD.pole(m, v); if (n && (!this.opt.poleOk || this.opt.poleOk(m, v, n))) this.pole.set(v, n); }
       this.used = new Set(); for (const [f, L] of m.f) if (!m.ctx.has(f)) L.forEach((v) => this.used.add(v));
       this.smDirty = true; if (this.guide) this.setGuide(this.guide);
     }
@@ -382,6 +382,8 @@
       if (this.up === 'z') { this.yaw = Math.atan2(d[0], -d[1]); this.pitch = Math.asin(d[2] / l); } else { this.yaw = Math.atan2(d[0], d[2]); this.pitch = Math.asin(d[1] / l); }
       this.home = [this.yaw, this.pitch]; this.vy = 0; this.vp = 0; this.zoom = 1; this.zoomTo = 1; this.pan = [0, 0]; this.drag = false; this.spin = o.spin || 0; this.roll = o.flat ? o.roll || 0 : 0; // четверти оборота для режима повтора
     }
+    // плавно повернуться так, чтобы направление d смотрело на зрителя
+    look(d) { const l = V.len(d); if (this.flat || l < 1e-6) return; d = V.mul(d, 1 / l); const z = this.up === 'z', w = z ? Math.atan2(d[0], -d[1]) : Math.atan2(d[0], d[2]), up = z ? d[2] : d[1], tau = Math.PI * 2; let a = Math.abs(up) > 0.97 ? 0 : w - this.yaw; a -= Math.round(a / tau) * tau; this.vy = this.vp = 0; this.to = [this.yaw + a, Math.max(-1.1, Math.min(1.1, Math.asin(up)))]; }
     turn(dx, dy, dt = 0.016) { const k = this.flat ? 0.0028 : 0.0085; this.yaw -= dx * k; this.pitch += dy * k * (this.flat ? 1 : 1); this.vy = (-dx * k) / Math.max(dt, 0.008); this.vp = (dy * k) / Math.max(dt, 0.008); }
     step(dt, mv, aspect) {
       if (!this.drag) {
@@ -389,6 +391,7 @@
           for (const [a, v, h] of [['yaw', 'vy', 0], ['pitch', 'vp', 1]]) { this[v] += (90 * (this.home[h] - this[a]) - 9 * this[v]) * dt; this[a] += this[v] * dt; }
         } else { this.yaw += (this.vy + this.spin) * dt; this.pitch += this.vp * dt; const k = Math.exp(-dt * 3.2); this.vy *= k; this.vp *= k; }
       }
+      if (this.to) { if (this.drag) this.to = null; else { const k = 1 - Math.exp(-dt * 6), a = this.to[0] - this.yaw, b = this.to[1] - this.pitch; this.yaw += a * k; this.pitch += b * k; if (Math.abs(a) + Math.abs(b) < 0.004) this.to = null; } }
       const lim = this.flat ? 0.9 : 1.48; this.pitch = Math.max(-lim, Math.min(lim, this.pitch));
       const ez = 1 - Math.exp(-dt * 12); this.zoom += (this.zoomTo - this.zoom) * ez; if (this.focusTo) this.focus = V.lerp(this.focus || mv.mid, this.focusTo, ez);
       const c = this.cam; if (Math.abs(c.aspect - aspect) > 1e-4) { c.aspect = aspect; }
@@ -400,7 +403,7 @@
       c.near = Math.max(0.02, dist - mv.rad * 3); c.far = dist + mv.rad * 5; c.updateProjectionMatrix(); c.updateMatrixWorld(); this.dir = d; this.dist = dist;
       mv.ground(this.up, this.flat, sp); mv.down = V.mul(up, -1); mv.camPos = [c.position.x, c.position.y, c.position.z];
     }
-    get moving() { return this.drag || Math.abs(this.vy) + Math.abs(this.vp) > 0.004 || this.spin || Math.abs(this.zoom - this.zoomTo) > 0.001 || (this.flat && Math.abs(this.yaw - this.home[0]) + Math.abs(this.pitch - this.home[1]) > 0.0005); }
+    get moving() { return this.drag || !!this.to || Math.abs(this.vy) + Math.abs(this.vp) > 0.004 || this.spin || Math.abs(this.zoom - this.zoomTo) > 0.001 || (this.flat && Math.abs(this.yaw - this.home[0]) + Math.abs(this.pitch - this.home[1]) > 0.0005); }
   }
 
   // ---------- сцена: один холст, несколько окон ----------

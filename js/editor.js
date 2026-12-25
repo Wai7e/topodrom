@@ -40,6 +40,8 @@
     }
     set(tool) { this.tool = tool; this.chain = []; this.dragV = null; this.hover(null); this.el.style.cursor = tool ? 'crosshair' : 'grab'; }
     xy(e) { const b = this.el.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; }
+    // камера своего окна: у маленького окна «после сабдива» она другая
+    get eye() { const c = this.w.orbit.cam.position; return [c.x, c.y, c.z]; }
     get fat() { return this.touch ? 1.55 : 1; }
     // размер средней клетки на экране: палец не должен хватать вершину через полклетки
     get cell() { return this.mv.unit / (this.mv.pxu * this.w.orbit.dist); }
@@ -50,27 +52,40 @@
       for (const [f, L] of this.m.f) { const P = L.map((v) => this.mv.at(v)); for (const [a, b, c] of earcut(P)) { const t = TD.rayTri(r, P[a], P[b], P[c]); if (t && (!best || t.t < best.t)) best = { f, t: t.t, front: t.front }; } }
       if (best) best.p = V.add(r.o, V.mul(r.d, best.t)); return best;
     }
-    seen(p, h) { if (this.ex.flat || !h) return true; return V.dist(p, this.mv.camPos) < h.t + this.mv.unit * 0.3; }
-    vert(x, y, R, ok, h) {
-      let b = null, d = Math.min(R * this.fat, Math.max(15, this.cell * 0.42)); for (const v of this.m.v.keys()) { if (ok && !ok(v)) continue; const p = this.mv.at(v), s = TD.project(this.w, p), q = Math.hypot(s[0] - x, s[1] - y); if (q < d && this.seen(p, h)) { d = q; b = v; } } return b;
+    // точку не закрывает другая грань
+    seen(p) { if (this.ex.flat) return true; const s = TD.project(this.w, p), h = this.hit(s[0], s[1]); return !h || V.dist(p, this.eye) < h.t + this.mv.unit * 0.06; }
+    // самый близкий из видимых: проверяем по порядку, чтобы не стрелять лучами во все стороны
+    near(L, all) { L.sort((a, b) => a.q - b.q); return L.find((c) => all || this.seen(c.p)) || null; }
+    // tight: рядом есть рёбра, которые тоже можно нажать, поэтому вершина не забирает больше 40% короткого ребра
+    vert(x, y, R, ok, tight, all) {
+      const d = Math.min(R * this.fat, Math.max(15, this.cell * 0.42)), L = [];
+      for (const v of this.m.v.keys()) {
+        if (ok && !ok(v)) continue; const p = this.mv.at(v), s = TD.project(this.w, p), q = Math.hypot(s[0] - x, s[1] - y); if (q >= d) continue;
+        if (tight && q > 2.5) { let l = 1e9; for (const n of this.m.t.ve.get(v)) { const z = TD.project(this.w, this.mv.at(n)); l = Math.min(l, Math.hypot(z[0] - s[0], z[1] - s[1])); } if (q > l * 0.4) continue; }
+        L.push({ v, p, q });
+      }
+      const c = this.near(L, all); if (!c) return null;
+      // курсор стоит на чужом ребре, а вершина просто неподалёку: выбираем ребро
+      if (tight && c.q > 5) { const e = this.edge(x, y, 12); if (e && e.a !== c.v && e.b !== c.v && e.q < c.q * 0.5) return null; }
+      return c.v;
     }
-    edge(x, y, R, ok, h) {
-      let b = null, d = R * this.fat;
+    edge(x, y, R, ok, all) {
+      const L = [], d = R * this.fat;
       for (const e of this.m.t.E.values()) {
         if (ok && !ok(e)) continue; const A = this.mv.at(e.a), B = this.mv.at(e.b), a = TD.project(this.w, A), c = TD.project(this.w, B), dx = c[0] - a[0], dy = c[1] - a[1], l = dx * dx + dy * dy || 1;
         const u = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / l)), q = Math.hypot(a[0] + dx * u - x, a[1] + dy * u - y); if (q >= d) continue;
-        const t = u / c[2] / ((1 - u) / a[2] + u / c[2]), p = V.lerp(A, B, t); if (!this.seen(p, h)) continue; d = q; b = { k: e.k, a: e.a, b: e.b, t, p, e };
+        const t = u / c[2] / ((1 - u) / a[2] + u / c[2]), p = V.lerp(A, B, t); L.push({ k: e.k, a: e.a, b: e.b, t, p, e, q });
       }
-      return b;
+      return this.near(L, all);
     }
     // ребро для инструмента: сначала из грани под курсором, на любом расстоянии, потом по близости.
     // near ограничивает расстояние для инструментов, где промах дорого стоит
     pick(x, y, R, ok, h, near) {
       if (h) {
         const L = this.m.f.get(h.f), K = new Set(L.map((a, i) => ek(a, L[(i + 1) % L.length])));
-        const e = this.edge(x, y, near ? Math.max(R, this.cell * 0.45) : 1e6, (q) => K.has(q.k) && (!ok || ok(q)), null); if (e) return e;
+        const e = this.edge(x, y, near ? Math.max(R, this.cell * 0.45) : 1e6, (q) => K.has(q.k) && (!ok || ok(q)), true); if (e) return e;
       }
-      return this.edge(x, y, R, ok, h);
+      return this.edge(x, y, R, ok);
     }
     // доля вдоль ребра, при которой линия петли проходит через точку p на квадрате L
     under(L, e, p) {
@@ -85,10 +100,10 @@
     surf(x, y) { return this.ex.flat ? this.plane(x, y) : this.onGuide(x, y); }
     mine(v) { const f = this.m.t.vf.get(v); return !f.length || f.some((q) => !this.m.ctx.has(q)) || this.m.isBorder(v); }
     knifeAt(x, y) {
-      const h = this.hit(x, y), okE = (e) => !this.m._lockedEdge(e) && e.f.some((f) => !this.m.ctx.has(f)); const v = this.vert(x, y, 17, (q) => this.m.t.vf.get(q).some((f) => !this.m.ctx.has(f)), h);
+      const h = this.hit(x, y), okE = (e) => !this.m._lockedEdge(e) && e.f.some((f) => !this.m.ctx.has(f)); const v = this.vert(x, y, 17, (q) => this.m.t.vf.get(q).some((f) => !this.m.ctx.has(f)), true);
       if (v != null) return { v, p: this.m.v.get(v).slice() };
-      const e = this.edge(x, y, 11, okE, h);
-      if (e) { const t = Math.abs(e.t - 0.5) < 0.09 ? 0.5 : Math.max(0.05, Math.min(0.95, e.t)); return { e: e.k, t, p: V.lerp(this.m.v.get(e.a), this.m.v.get(e.b), t) }; }
+      const e = this.edge(x, y, 11, okE);
+      if (e) { const a = TD.project(this.w, this.mv.at(e.a)), b = TD.project(this.w, this.mv.at(e.b)), t = Math.abs(e.t - 0.5) < Math.min(0.09, (9 * this.fat) / (Math.hypot(a[0] - b[0], a[1] - b[1]) || 1)) ? 0.5 : Math.max(0.05, Math.min(0.95, e.t)); return { e: e.k, t, p: V.lerp(this.m.v.get(e.a), this.m.v.get(e.b), t) }; }
       if (h && !this.m.ctx.has(h.f)) return { f: h.f, p: this.ex.flat ? this.plane(x, y) : h.p };
       return null;
     }
@@ -109,23 +124,23 @@
       if (p) {
         const [x, y] = p, h = this.hit(x, y);
         switch (this.tool) {
-          case 'move': case 'merge': { const v = this.vert(x, y, 26, (q) => !m.lock.has(q) && this.mine(q), h); if (v != null) { H.v.set(v, { c: P.hot, r: 0.15 }); key = 'v' + v; } break; }
+          case 'move': case 'merge': { const v = this.vert(x, y, 26, (q) => !m.lock.has(q) && this.mine(q)); if (v != null) { H.v.set(v, { c: P.hot, r: 0.15 }); key = 'v' + v; } break; }
           case 'knife': { const k = this.knifeAt(x, y); this.kn = k; if (k) { H.dots.push([this.out(k.p), this.chain.length || !k.f ? P.hot : P.ink, k.v != null ? 0.14 : 0.1]); key = k.v != null ? 'v' + k.v : k.e ? 'e' + k.e : ''; } break; }
           case 'loop': { const L = this.loopAt(x, y); if (L) { const c = L.bad ? P.bad : P.hot; L.P.forEach((q, i) => { if (i || L.closed) H.lines.push([q, L.P[(i + L.P.length - 1) % L.P.length], c, 0.04]); H.dots.push([q, c, 0.075]); }); key = 'l' + L.k; } break; }
-          case 'dis': { const v = this.vert(x, y, 12, (q) => !m.lock.has(q), h), e = v == null && this.pick(x, y, 20, (q) => !m._lockedEdge(q) && q.f.length === 2, h, 1); if (v != null) { H.v.set(v, { c: P.bad, r: 0.15 }); for (const n of m.t.ve.get(v)) H.e.push([ek(v, n), P.bad]); key = 'v' + v; } else if (e) { H.e.push([e.k, P.bad, 0.055]); key = 'e' + e.k; } break; }
+          case 'dis': { const v = this.vert(x, y, 12, (q) => !m.lock.has(q), true), e = v == null && this.pick(x, y, 20, (q) => !m._lockedEdge(q) && q.f.length === 2, h, 1); if (v != null) { H.v.set(v, { c: P.bad, r: 0.15 }); for (const n of m.t.ve.get(v)) H.e.push([ek(v, n), P.bad]); key = 'v' + v; } else if (e) { H.e.push([e.k, P.bad, 0.055]); key = 'e' + e.k; } break; }
           case 'dl': case 'markl': { const e = this.pick(x, y, 24, null, h); if (e) { const L = m.loop(e.k).edges; for (const k of L) H.e.push([k, this.tool === 'dl' ? P.bad : P.hot, 0.055]); key = 'o' + L.slice().sort()[0]; } break; }
           case 'spin': case 'mark': { const e = this.pick(x, y, 24, (q) => (this.tool === 'mark' || (!m._lockedEdge(q) && q.f.length === 2)), h, 1); if (e) { H.e.push([e.k, P.hot, 0.06]); key = 'e' + e.k; } break; }
-          case 'extr': { const e = this.edge(x, y, 28, (q) => q.f.length === 1, h); if (e) { H.e.push([e.k, P.hot, 0.07]); key = 'e' + e.k; } break; }
+          case 'extr': { const e = this.edge(x, y, 28, (q) => q.f.length === 1); if (e) { H.e.push([e.k, P.hot, 0.07]); key = 'e' + e.k; } break; }
           case 'del': case 'flip': case 'inset': case 'pickf': if (h && !m.ctx.has(h.f)) { H.f.set(h.f, { c: this.tool === 'del' ? P.bad : P.hot, k: this.tool === 'pickf' ? 0.22 : 0.45, h: 0.55 }); key = 'f' + h.f; } break;
-          case 'pickv': { const v = this.vert(x, y, 28, (q) => this.mine(q) && !m.ctx.size | m.t.vf.get(q).some((f) => !m.ctx.has(f)), h); if (v != null) { H.v.set(v, { c: P.hot, r: 0.16 }); for (const n of m.t.ve.get(v)) H.e.push([ek(v, n), P.hot, 0.035]); key = 'v' + v; } break; }
-          case 'draw': { const v = this.vert(x, y, 24, (q) => this.canDraw(q), h); if (v != null) { H.v.set(v, { c: P.hot, r: 0.15 }); key = 'v' + v; } else { const q = this.surf(x, y); if (q && !(h && (this.ex.flat || h.t < V.dist(q, this.mv.camPos)))) H.dots.push([this.out(q), P.hot, 0.08]); } break; }
+          case 'pickv': { const v = this.vert(x, y, 28, (q) => this.mine(q) && !m.ctx.size | m.t.vf.get(q).some((f) => !m.ctx.has(f))); if (v != null) { H.v.set(v, { c: P.hot, r: 0.16 }); for (const n of m.t.ve.get(v)) H.e.push([ek(v, n), P.hot, 0.035]); key = 'v' + v; } break; }
+          case 'draw': { const v = this.vert(x, y, 24, (q) => this.canDraw(q)); if (v != null) { H.v.set(v, { c: P.hot, r: 0.15 }); key = 'v' + v; } else { const q = this.surf(x, y); if (q && !(h && (this.ex.flat || h.t < V.dist(q, this.eye)))) H.dots.push([this.out(q), P.hot, 0.08]); } break; }
           default: if (h && this.tool == null) H.f.set(h.f, { h: 0.7 });
         }
       }
       this.drawChain(H, p);
       if (key !== this.key) { this.key = key; if (key) TD.sound.play('tick'); }
     }
-    out(p) { return this.ex.flat ? [p[0], p[1], this.mv.unit * 0.02] : V.add(p, V.mul(V.norm(V.sub(this.mv.camPos, p)), this.mv.unit * 0.02)); }
+    out(p) { return this.ex.flat ? [p[0], p[1], this.mv.unit * 0.02] : V.add(p, V.mul(V.norm(V.sub(this.eye, p)), this.mv.unit * 0.02)); }
     drawChain(H, p) {
       const P = TD.pal, c = this.chain; if (!c.length) return;
       const pt = (q) => this.out(q.v != null ? this.m.v.get(q.v) : q.p); c.forEach((q, i) => { H.dots.push([pt(q), P.hot, 0.12]); if (i) H.lines.push([pt(c[i - 1]), pt(q), P.hot, 0.04]); });
@@ -148,10 +163,10 @@
       if (h) { const s = this.mv.fs.get(h.f); if (s) s.press = 1; this.mv.busy = 0.6; }
       this.mode = 'tap';
       if (this.tool === 'move' || this.tool === 'merge') {
-        const v = this.vert(x, y, 26, (q) => !m.lock.has(q) && this.mine(q), h);
-        if (v != null) { this.mode = 'drag'; this.dragV = v; this.mv.held = v; this.from = m.v.get(v).slice(); this.keep = m.clone(); TD.sound.play('press'); TD.buzz(6); return; }
-        const l = this.vert(x, y, 18, (q) => m.lock.has(q) && this.mine(q), h); if (l != null) { this.fail('move'); this.mode = null; return; }
-      } else if (this.tool === 'extr') { const E = this.edge(x, y, 28, (q) => q.f.length === 1, h); if (E) { this.mode = 'extr'; this.ex0 = E; TD.sound.play('press'); return; } }
+        const v = this.vert(x, y, 26, (q) => !m.lock.has(q) && this.mine(q));
+        if (v != null) { this.vis = this.tool === 'merge' && new Set([...m.v.keys()].filter((q) => this.seen(this.mv.at(q)))); this.mode = 'drag'; this.dragV = v; this.mv.held = v; this.from = m.v.get(v).slice(); this.keep = m.clone(); TD.sound.play('press'); TD.buzz(6); return; }
+        const l = this.vert(x, y, 18, (q) => m.lock.has(q) && this.mine(q)); if (l != null) { this.fail('move'); this.mode = null; return; }
+      } else if (this.tool === 'extr') { const E = this.edge(x, y, 28, (q) => q.f.length === 1); if (E) { this.mode = 'extr'; this.ex0 = E; TD.sound.play('press'); return; } }
       else if (this.tool === 'knife') { const k = this.knifeAt(x, y); if (k) { this.mode = 'knife'; this.knifePoint(k); return; } }
       if (this.tool == null) { this.mode = 'orbit'; this.w.orbit.drag = true; this.w.orbit.vy = this.w.orbit.vp = 0; if (h) { TD.sound.play('press'); if (!this.ex.flat) this.mv.wave(h.p, 0.8); } }
       this.empty = !h; // начали с пустого места: короткий клик работает как клик, а протяжка крутит
@@ -186,7 +201,7 @@
       this.mv.popFrom(p); this.mv.wave(p, name === 'relax' ? 0.6 : 1); TD.sound.play(name); TD.buzz(name === 'merge' ? [8, 20, 14] : 10); this.hover(null); this.cb.commit(name, p); return true;
     }
     fail(why) { TD.sound.play('fail'); TD.buzz([12, 30, 12]); this.cb.say(WHY[why] || why); }
-    cam() { const w = this.w; return { proj: this.ex.flat ? undefined : (q) => TD.project(w, q), vis: this.ex.flat ? undefined : (e) => e.f.some((f) => !this.m.ctx.has(f) && V.dot(this.m.normal(f), V.sub(this.mv.camPos, this.m.center(f))) > 0) }; }
+    cam() { const w = this.w; return { proj: this.ex.flat ? undefined : (q) => TD.project(w, q), vis: this.ex.flat ? undefined : (e) => e.f.some((f) => !this.m.ctx.has(f) && V.dot(this.m.normal(f), V.sub(this.eye, this.m.center(f))) > 0) }; }
     knifePoint(k) {
       const c = this.chain, m = this.m; if (!c.length) { if (k.f != null) return this.fail('start'); c.push(k); TD.sound.play('pt'); this.hover(this.t0); return; }
       const l = c[c.length - 1]; if (V.dist(l.p, k.p) < this.mv.unit * 0.05) { if (this.moved > 14) return; if (c.length === 1) { this.chain = []; this.hover(null); } return; }
@@ -202,7 +217,7 @@
       const [x, y] = p, m = this.m, h = this.hit(x, y), P = (e) => m.mid(e.k);
       switch (this.tool) {
         case 'loop': { const L = this.loopAt(x, y); if (L) L.bad ? this.fail('loop') : this.act('loop', () => m.loopCut(L.k, L.t), m.mid(L.k)); break; }
-        case 'dis': { const v = this.vert(x, y, 12, (q) => !m.lock.has(q), h); if (v != null) { this.act('dis', () => m.dissolveVert(v), m.v.get(v).slice()); break; } const e = this.pick(x, y, 20, (q) => !m._lockedEdge(q) && q.f.length === 2, h, 1); if (e) this.act('dis', () => m.dissolveEdge(e.a, e.b), P(e)); break; }
+        case 'dis': { const v = this.vert(x, y, 12, (q) => !m.lock.has(q), true); if (v != null) { this.act('dis', () => m.dissolveVert(v), m.v.get(v).slice()); break; } const e = this.pick(x, y, 20, (q) => !m._lockedEdge(q) && q.f.length === 2, h, 1); if (e) this.act('dis', () => m.dissolveEdge(e.a, e.b), P(e)); break; }
         case 'dl': { const e = this.pick(x, y, 24, null, h); if (e) this.act('dl', () => m.dissolveLoop(e.k), P(e), 'dis'); break; }
         case 'spin': { const e = this.pick(x, y, 24, (q) => !m._lockedEdge(q) && q.f.length === 2, h, 1); if (e) this.act('spin', () => m.spin(e.a, e.b), P(e)); break; }
         case 'mark': { const e = this.pick(x, y, 24, null, h, 1); if (e) this.act('mark', () => m.mark(e.k), P(e)); break; }
@@ -211,13 +226,13 @@
         case 'inset': if (h && !m.ctx.has(h.f)) this.act('inset', () => m.inset(h.f, 0.3) != null, h.p); break;
         case 'draw': this.drawPoint(x, y, h); break;
         case 'pickf': if (h && !m.ctx.has(h.f)) this.cb.pick('f', h.f, m.center(h.f)); break;
-        case 'pickv': { const v = this.vert(x, y, 28, (q) => m.t.vf.get(q).some((f) => !m.ctx.has(f)), h); if (v != null) this.cb.pick('v', v, m.v.get(v)); break; }
+        case 'pickv': { const v = this.vert(x, y, 28, (q) => m.t.vf.get(q).some((f) => !m.ctx.has(f))); if (v != null) this.cb.pick('v', v, m.v.get(v)); break; }
       }
     }
     drawPoint(x, y, h) {
-      const m = this.m, c = this.chain, v = this.vert(x, y, 24, (q) => this.canDraw(q), h);
+      const m = this.m, c = this.chain, v = this.vert(x, y, 24, (q) => this.canDraw(q));
       if (v != null) { const i = c.findIndex((q) => q.v === v); if (i === 0 && c.length === 3) return this.makeFace(); if (i >= 0) { c.splice(i, 1); TD.sound.play('undo'); return this.hover([x, y]); } c.push({ v, p: m.v.get(v).slice() }); }
-      else { const p = this.surf(x, y); if (h && (!p || this.ex.flat || h.t < V.dist(p, this.mv.camPos) + this.mv.unit * 0.02)) return this.fail('Здесь уже есть грань. Ставь точку в пустом месте.'); if (!p) return this.fail(this.mv.guideTris ? 'Новую точку ставь на форму под сеткой.' : 'Выбирай вершины по краю дыры.'); if (c.some((q) => V.dist(q.p, p) < this.mv.unit * 0.12)) return; c.push({ p }); }
+      else { const p = this.surf(x, y); if (h && (!p || this.ex.flat || h.t < V.dist(p, this.eye) + this.mv.unit * 0.02)) return this.fail('Здесь уже есть грань. Ставь точку в пустом месте.'); if (!p) return this.fail(this.mv.guideTris ? 'Новую точку ставь на форму под сеткой.' : 'Выбирай вершины по краю дыры.'); if (c.some((q) => V.dist(q.p, p) < this.mv.unit * 0.12)) return; c.push({ p }); }
       TD.sound.play('pt'); TD.buzz(6); this.mv.wave(c[c.length - 1].p, 0.4); if (c.length === 4) return this.makeFace(); this.hover([x, y]);
     }
     makeFace() {
@@ -230,12 +245,12 @@
       const m = this.m, v = this.dragV, H = (this.mv.hi = this.mv.blank()), P = TD.pal; let q = this.ex.flat ? this.plane(p[0], p[1]) : this.onGuide(p[0], p[1]);
       if (!q) { const n = this.w.orbit.dir, r = TD.ray(this.w, p[0], p[1]), t = V.dot(V.sub(this.from, r.o), n) / V.dot(r.d, n); q = V.add(r.o, V.mul(r.d, t)); }
       this.target = null;
-      if (this.tool === 'merge') { const t = this.vert(p[0], p[1], 34, (x) => x !== v && this.mine(x)); if (t != null) { this.target = t; q = m.v.get(t); H.v.set(t, { c: P.good, r: 0.2 }); if (this.tk !== t) { this.tk = t; TD.sound.play('pt'); TD.buzz(8); } } else this.tk = null; }
+      if (this.tool === 'merge') { const t = this.vert(p[0], p[1], 34, (x) => x !== v && this.vis.has(x) && this.mine(x), false, true); if (t != null) { this.target = t; q = m.v.get(t); H.v.set(t, { c: P.good, r: 0.2 }); if (this.tk !== t) { this.tk = t; TD.sound.play('pt'); TD.buzz(8); } } else this.tk = null; }
       H.v.set(v, { c: P.hot, r: 0.17 }); m.v.set(v, q.slice ? q.slice() : q); m.touch(); this.mv.busy = 0.5; this.cb.live();
     }
     drop(p) {
       const m = this.m, v = this.dragV, to = m.v.get(v).slice(), t = this.target; this.dragV = null; this.mv.held = null; this.target = null; m.copyFrom(this.keep);
-      if (this.tool === 'merge') { if (t == null) { this.mv.wave(this.from, 0.4); this.hover(null); this.cb.live(); return; } const B = m.v.get(t).slice(), w = m.lock.has(t) ? null : V.lerp(m.v.get(v), B, 0.5); this.act('merge', () => m.merge(v, t, w), w || B); return; }
+      if (this.tool === 'merge') { if (t == null) { this.mv.wave(this.from, 0.4); this.hover(null); this.cb.live(); return; } const B = m.v.get(t).slice(), w = this.ex.snapMerge || m.lock.has(t) ? null : V.lerp(m.v.get(v), B, 0.5); this.act('merge', () => m.merge(v, t, w), w || B); return; }
       if (V.dist(to, this.from) < this.mv.unit * 0.02) { this.hover(null); return; }
       this.act('move', () => { m.v.set(v, to); m.touch(); return true; }, to);
     }

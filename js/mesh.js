@@ -699,7 +699,7 @@
       case 'de': { const e = E(p); return m.dissolveEdge(e.a, e.b); }
       case 'dv': return m.dissolveVert(Vx(p));
       case 'dl': return m.dissolveLoop(E(p).k);
-      case 'merge': { const a = Vx(p), b = Vx(q); return m.merge(a, b, m.lock.has(a) || m.lock.has(b) ? null : V.lerp(m.v.get(a), m.v.get(b), 0.5)); }
+      case 'merge': { const a = Vx(p), b = Vx(q); return m.merge(a, b, ctx.snapMerge || m.lock.has(a) || m.lock.has(b) ? null : V.lerp(m.v.get(a), m.v.get(b), 0.5)); }
       case 'spin': { const e = E(p); return m.spin(e.a, e.b); }
       case 'loop': { const e = E(p); return m.loopCut(e.k, e.t); }
       case 'move': { const v = Vx(p); if (m.lock.has(v)) return false; m.v.set(v, V.v3(q)); m.touch(); return true; }
